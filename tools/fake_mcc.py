@@ -10,7 +10,7 @@
 ────
     python tools/fake_mcc.py                     預設 port 5001,每個作業 3 秒走完
     python tools/fake_mcc.py --port 5099 --seconds 1 --token abc
-    python tools/fake_mcc.py --fail "pi-003 SZM,3350: Exceeded Max travel"
+    python tools/fake_mcc.py --fail "pi-05 SZMA,3350: Exceeded Max travel"
 
     然後 .env 填 ACQUA_SETUP_CONTROLLER=http://127.0.0.1:5001
 
@@ -26,7 +26,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MOVE_KEYS = {"SXM", "SYM", "SZM", "RM", "TM"}
+MOVE_KEYS = {"SXMA", "SYMA", "SZMA", "RM", "ESP", "TO"}   # 與 MCC 的 mcc/room/axes.py 一致
 _DEVICE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 
 
@@ -157,13 +157,16 @@ class FakeMCC:
                 self._send(404, {"status": "error", "error": "not found"})
 
             def do_POST(self):
+                # Read the body first, even when refusing: on Windows, answering before the
+                # body is read resets the connection and the client never sees the 401.
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(n)
                 if not self._authorized():
                     return self._send(401, {"status": "error", "error": "bad token"})
                 if self.path != "/api/motion/jobs":
                     return self._send(404, {"status": "error", "error": "not found"})
                 try:
-                    n = int(self.headers.get("Content-Length") or 0)
-                    body = json.loads(self.rfile.read(n) or b"{}")
+                    body = json.loads(raw or b"{}")
                 except ValueError:
                     return self._send(400, {"status": "error", "error": "body is not JSON"})
                 if not isinstance(body, dict):

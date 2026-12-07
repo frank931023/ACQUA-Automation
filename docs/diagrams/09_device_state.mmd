@@ -1,5 +1,7 @@
 %% MCC 眼中一台裝置的狀態
 stateDiagram-v2
+    [*] --> no_ip : fleet.json 裡有,還沒部署
+    no_ip --> checking : Ansible 填上 IP(PUT /api/pi/id)
     [*] --> checking : 新增裝置
     checking --> online : Pi 和 Arduino 都有回應
     checking --> no_arduino : Pi 有回應,Arduino 沒有
@@ -15,6 +17,7 @@ stateDiagram-v2
     offline --> online : 恢復
 
     state "no-arduino" as no_arduino
+    state "no-ip" as no_ip
 
     note right of busy
         這時再送指令 → 409
@@ -23,4 +26,8 @@ stateDiagram-v2
     note left of online
         背景每 5 秒檢查一次
         30 秒沒有 API 呼叫就暫停
+    end note
+    note right of no_ip
+        不會去連它
+        作業碰到它 → 503
     end note

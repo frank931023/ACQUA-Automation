@@ -7,6 +7,8 @@
     送出去的 body   名稱 + 每台 Pi 的目標,單位換算對不對,整組一次送
     等待            running 時 busy(),done 之後位置更新
     失敗            被拒絕(409 / 400 / 401)、作業 error、作業不見(404)、連不上
+    沒接線的軸      不送給 MCC;整組都沒接線就不呼叫 MCC
+    相機升降        ESP 是離地公分(絕對值),回報的位置換回公尺
     最後一段        真的 SetupCoordinator 透過 HttpCrane 換擺位、記警告
 
     python tools/test_mcc_jobs.py
@@ -24,7 +26,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from acqua.context import context_key                       # noqa: E402
-from acqua.crane import AXES, HOME, HttpCrane, targets_by_device  # noqa: E402
+from acqua.crane import AXES, HOME, Axis, HttpCrane, targets_by_device  # noqa: E402
 from acqua.roomsetups import RoomSetups                     # noqa: E402
 from acqua.setupcoord import SetupCoordinator               # noqa: E402
 from acqua.state import SharedState                         # noqa: E402
@@ -55,10 +57,13 @@ def crane_for(mcc, token=""):
     return c
 
 
-# 任一台 Pi 上的線性軸 + 旋轉軸各一根,外加另一台 Pi 的一根 —— 不綁特定軸名
-LINEAR = next(a for a in AXES.values() if a.unit == "m")
-ROT = next((a for a in AXES.values() if a.unit == "deg"), None)
-OTHER = next(a for a in AXES.values() if a.pi != LINEAR.pi)
+# 任一台 Pi 上的滑台 + 旋轉軸各一根,外加另一台 Pi 的一根 —— 不綁特定軸名
+WIRED = [a for a in AXES.values() if a.wired]
+LINEAR = next(a for a in WIRED if a.ch in ("SX", "SY", "SZ"))
+ROT = next((a for a in WIRED if a.ch == "R"), None)
+OTHER = next(a for a in WIRED if a.pi != LINEAR.pi)
+UNWIRED = next(a for a in AXES.values() if not a.wired)
+LIFT = next((a for a in WIRED if a.ch == "E"), None)
 MOVES = [(LINEAR.id, (LINEAR.lo + LINEAR.hi) / 2), (OTHER.id, OTHER.hi)]
 if ROT:
     MOVES.append((ROT.id, 45.0))
@@ -73,16 +78,21 @@ try:
     check("label 就是擺位名稱", body.get("label") == "near field", str(body.get("label")))
     check("依 Pi 分組", set(tg) == {a.pi for a in (LINEAR, OTHER)} | ({ROT.pi} if ROT else set()),
           str(sorted(tg)))
-    check("鍵是韌體移動指令", tg.get(LINEAR.pi, {}).get(LINEAR.ch + "M") is not None,
+    check("鍵是韌體移動指令(SXMA …)", tg.get(LINEAR.pi, {}).get(LINEAR.move_key) is not None
+          and LINEAR.move_key == LINEAR.ch + "MA",
           str(tg.get(LINEAR.pi)))
     check("線性軸換算成公釐(從 lo 起算)",
-          tg.get(LINEAR.pi, {}).get(LINEAR.ch + "M") == LINEAR.to_device(MOVES[0][1]),
+          tg.get(LINEAR.pi, {}).get(LINEAR.move_key) == LINEAR.to_device(MOVES[0][1]),
           "%s vs %s" % (tg.get(LINEAR.pi), LINEAR.to_device(MOVES[0][1])))
     if ROT:
-        check("旋轉軸直接送度數", tg.get(ROT.pi, {}).get(ROT.ch + "M") == 45)
+        check("旋轉軸直接送度數(RM)", tg.get(ROT.pi, {}).get("RM") == 45)
     check("跟 targets_by_device 一致", tg == targets_by_device(
         [(k, AXES[k].clamp(v)) for k, v in MOVES]))
     check("一個擺位只送一次", len(mcc.received) == 1, str(len(mcc.received)))
+
+    check("每個鍵都是 MCC 認得的", all(k in {"SXMA", "SYMA", "SZMA", "RM", "ESP", "TO"}
+                                       for cmds in tg.values() for k in cmds), str(tg))
+    check("Pi 編號是 pi-01 … pi-07", all(a.pi in {"pi-0%d" % i for i in range(1, 8)} for a in WIRED))
 
     print("\n=== 2. 等待與完成 ===")
     check("送出後 busy", c.busy())
@@ -104,6 +114,35 @@ try:
     check("沒回報 positions 就當作到了目標", abs(g2["value"] - LINEAR.lo) < 1e-3, str(g2))
     check("…但標成推估", g2["estimated"] is True)
     mcc.report_positions = True
+
+    print("\n=== 2b. 沒接線的軸 / 相機升降 ===")
+    mcc.received.clear()
+    cu = crane_for(mcc)
+    cu.submit([(LINEAR.id, LINEAR.hi), (UNWIRED.id, UNWIRED.hi)], label="mixed")
+    sent = (mcc.received[-1] if mcc.received else {}).get("targets") or {}
+    check("沒接線的軸不送", sent == targets_by_device([(LINEAR.id, LINEAR.hi)]), str(sent))
+    check("指令欄寫明沒接線", cu.snapshot()["job"]["steps"][1]["command"] == "(not wired)")
+    wait_idle(cu)
+    gu = cu.snapshot()["axes"][UNWIRED.id]
+    check("沒接線的軸當作到了目標,標成推估", abs(gu["value"] - UNWIRED.hi) < 1e-9
+          and gu["estimated"] is True, str(gu))
+
+    mcc.received.clear()
+    co = crane_for(mcc)
+    co.submit([(UNWIRED.id, UNWIRED.lo)], label="only unwired")
+    check("整組都沒接線就不呼叫 MCC", mcc.received == [], str(mcc.received))
+    check("…作業直接完成", not co.busy() and co.snapshot()["job"]["state"] == "done")
+
+    if LIFT:
+        check("相機升降送 ESP 離地公分", targets_by_device([(LIFT.id, 1.30)]) == {LIFT.pi: {"ESP": 130}},
+              str(targets_by_device([(LIFT.id, 1.30)])))
+        cl = crane_for(mcc)
+        cl.submit([(LIFT.id, 1.42)], label="lift")
+        wait_idle(cl)
+        gl = cl.snapshot()["axes"][LIFT.id]
+        check("回報的 ESP 換回公尺", abs(gl["value"] - 1.42) < 1e-9 and gl["estimated"] is False, str(gl))
+    table = Axis("t.lift", "pi-06", "T", 0.725, 0.775, "Table height")
+    check("桌高 TO 是絕對公釐", table.to_device(0.75) == 750 and table.cmd_move(0.75) == "TO,750")
 
     print("\n=== 3. 被拒絕 ===")
     c3 = crane_for(mcc)
@@ -146,7 +185,7 @@ try:
         locked.stop()
 
     print("\n=== 4. 作業失敗 / 不見 / 連不上 ===")
-    mcc.fail_with = "pi-003 SZM,3350: Exceeded Max travel (not homed?)"
+    mcc.fail_with = "pi-05 SZMA,3350: Exceeded Max travel (not homed?)"
     c5 = crane_for(mcc)
     c5.submit(MOVES, label="far")
     wait_idle(c5)
@@ -209,7 +248,7 @@ try:
         check("找不到的名稱不送給 MCC", len(mcc.received) == 1)
         check("找不到的名稱記一筆", len(warn) == 1 and warn[0]["wanted"] == "Nope", str(warn))
 
-        mcc.fail_with = "pi-001 SXM: Exceeded Max travel"
+        mcc.fail_with = "pi-02 SXMA: Exceeded Max travel"
         store.save(name="C", axes={LINEAR.id: LINEAR.lo})
         tree[1] = row(11, 2, 3, "C")
         coord.prepare(ctx, [11], [{"row_id": 11, "path": ""}], regroup=False)

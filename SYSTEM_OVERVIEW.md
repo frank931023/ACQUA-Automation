@@ -110,17 +110,18 @@ ACQUA 測項標籤          <UserDefinedProperty name="Setup">Center_1m</...>
 setups/<id>.json        { name: "Center_1m", axes: { "hats.z": 0.40, "hats.rot": 90, ... } }
       │                   房間座標:公尺(以房間中心為 0)、度
       ▼
-crane.AXES["hats.z"]    Axis(pi="pi-003", ch="SZ", lo=-1.85, hi=1.85, unit="m")
+crane.AXES["hats.z"]    Axis(pi="pi-05", ch="SY", lo=-1.85, hi=1.85, unit="m")
       │ to_device:(0.40 − lo) × 1000 = 2250 mm
       ▼
 MCC                     POST /api/motion/jobs
-                        {"label": "Center_1m", "targets": {"pi-003": {"SZM": 2250, "RM": 90, ...}, ...}}
-      │ MCC 決定順序 / 並行 / 防撞
+                        {"label": "Center_1m", "targets": {"pi-05": {"SYMA": 2250, "RM": 90, ...}, ...}}
+      │ MCC 決定順序、需要時先歸位、檢查韌體限制
       ▼
-Pi → Arduino            "SZM,2250\n" → … "DONE"(或多一行 "Exceeded Max travel.")
+Pi → Arduino            "SYMA,2250\n" → … "DONE"(或多一行 "Exceeded Max travel.")
 ```
 
-**韌體的 0 = 機械原點 = 我們設定的 `lo`。** 換算只在 `crane.py` 做一次。
+**滑台的韌體 0 = 歸位開關 = 我們設定的 `lo`。** 相機升降 `ESP` 是離地公分、桌子 `TO` 是公釐,
+都是絕對值;轉盤 `RM` 是度。換算只在 `crane.py` 做一次。還沒接線的軸(`pi` 是 `None`)不送。
 
 ---
 
@@ -129,17 +130,17 @@ Pi → Arduino            "SZM,2250\n" → … "DONE"(或多一行 "Exceeded Max
 ### 4.1 ACQUA Automation → MCC
 
 換擺位**整組交給 MCC**:名稱 + 每台 Pi 的目標一次送出,MCC 決定怎麼走,我們每秒問一次進度。
-**完整約定在 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md)**,我們這邊已照它實作(`HttpCrane`),
-MCC 那邊還沒有。
+**完整約定在 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md)**,兩邊都已照它實作
+(我們的 `HttpCrane`、MCC 的 `mcc/routes/motion.py`)。
 
 | 用途 | 呼叫 | 備註 |
 |---|---|---|
-| 送出作業 | `POST /api/motion/jobs` `{label, targets}` | `targets` = `{pi_id: {"SZM": 公釐, "RM": 度, …}}`,跟 MCC 的 `park` 同格式。回 `job_id` |
+| 送出作業 | `POST /api/motion/jobs` `{label, targets}` | `targets` = `{pi_id: {"SZMA": 公釐, "RM": 度, "ESP": 公分, "TO": 公釐}}`,跟 MCC 的 `park` 同格式。回 `job_id` |
 | 查進度 | `GET /api/motion/jobs/<job_id>` | `state`:`queued` / `running` / `done` / `error` / `aborted`;選填 `positions` = 結束時實際位置 |
 | (尚未使用)裝置狀態 | `GET /api/pis` | 開跑前可以拿來確認每台 Pi 都在線 |
-| (尚未使用)歸位 | `POST /api/motion/home` | 建議 MCC 提供,批次開跑前先校正 / 歸位 |
+| (不需要)歸位 | — | MCC 在作業裡自己處理:沒歸位過的軸先歸位再移動 |
 
-狀態碼:`400` 內容不對、`401` token 不對、`409` 已有作業在跑或裝置正忙、`503` 裝置離線。
+狀態碼:`400` 內容不對(含超出韌體限制)、`401` token 不對、`409` 已有作業在跑或裝置正忙、`503` 裝置離線或還沒有 IP。
 被拒絕或作業 `error` 時,那一筆記成「擺位未套用」(附 MCC 給的原因),照常量測。
 有設 `API_TOKEN` 的話,`.env` 填 `ACQUA_SETUP_CONTROLLER_TOKEN`。
 
@@ -153,19 +154,25 @@ MCC 那邊還沒有。
 
 ### 4.3 Pi → Arduino(韌體指令)
 
-| 指令 | 意思 |
-|---|---|
-| `SXC` / `SYC` / `SZC` | 校正(量兩顆極限開關之間的行程,存進 EEPROM,只需做一次) |
-| `SXH` / … | 歸位 |
-| `SXP` / … | 查位置 |
-| `SXM,<mm>` / … | 移動到絕對位置 |
-| `RC` `RH` `RP` `RM,<deg>` | 轉盤(−180 ~ 180°) |
-| `TP` `TM,<deg>` | 傾角(0 ~ 90°) |
-| `?` | 回報天車名稱 |
-| `L0`–`L3`、`HB,...` | 只有 LED 模擬版韌體才有 |
+每台 Pi 接一台台車(cart),每種台車跑自己的韌體。完整指令表在 pc-led-controller 的
+`commandFromSinh.md`,按鈕清單在 Pi 專案的 `commands.py`。跟擺位有關的:
 
-韌體寫的行程上限:**X / Y 1000 mm、Z 300 mm**。
-**移動前必須先校正和歸位**,否則所有移動都會回 `Exceeded Max travel.`。
+| 指令 | 意思 | 台車 |
+|---|---|---|
+| `SXC` / `SYC` / `SZC` | 校正(量兩顆極限開關之間的行程,存進 EEPROM,只需做一次) | Ceiling、HAT、Dixie / Table(Y) |
+| `SXH` / … | 歸位 | 同上 |
+| `SXP` / … | 查位置 | 同上 |
+| `SXMA,<mm>` / `SXMR,<mm>` / … | 移動到絕對位置 / 相對移動 | 同上 |
+| `RC` `RH` `RP` `RM,<deg>` | 轉盤(−180 ~ 180°) | Ceiling、HAT |
+| `EGP` `ESP,<cm>` | 相機升降(載著 8 顆喇叭),離地 82 ~ 182 cm,不用歸位 | Camera lift |
+| `SXML` / `SXMR` | 左 / 右排相機移到中間 | Camera lift |
+| `TC` `TH` `TF` `TP` `TO,<mm>` | 桌子:校正、歸位、收起、查詢、打開到 725 ~ 775 mm | Front / Rear table |
+| `RT` / `RB` | 相機轉到上 / 下 | Dixie |
+| `ERC` | 前 / 後台車(EEPROM) | Ceiling、Table |
+| `?` | 回報天車名稱 | 全部 |
+
+**滑台、轉盤、桌子移動前必須先校正和歸位**,否則移動會回 `Exceeded Max travel.`。
+MCC 的作業會自己先歸位。
 
 ---
 
@@ -178,8 +185,8 @@ MCC 那邊還沒有。
 | Setup 標籤 | ACQUA 測項的 `UserDefinedProperty name="Setup"` | 字串 |
 | 擺位(setup) | `setups/*.json` | 用**名稱**對到標籤。改名會讓標籤對不上 |
 | 軸(axis),例如 `hats.z` | 3D 頁的 PANEL、擺位檔的鍵 | 字串,改名會讓舊擺位對不上 |
-| 裝置(device / pi) | MCC 的 `pi_id` = Pi 的 `PI_ID` | 目前寫死在 `crane.AXES`(見 §6 問題 3) |
-| 軸前綴 `ch` | 韌體的 `SX` / `SY` / `SZ` / `R` / `T` | 組成 `<ch>M`、`<ch>P`、`<ch>C`、`<ch>H` |
+| 裝置(device / pi) | MCC 的 `pi_id` = Pi 的 `PI_ID`(`pi-01` ~ `pi-07`) | 寫在 `crane.AXES`,要跟 MCC 的 `room.json` 一樣(見 §6 問題 3) |
+| 軸 `ch` | 韌體的 `SX` / `SY` / `SZ` / `R` / `E` / `T` | 移動指令:`SXMA` / `SYMA` / `SZMA` / `RM` / `ESP` / `TO`(`crane.CHANNELS`) |
 | 總成(HATS、喇叭台…) | Pi 回報的 `rig_name` | 目前沒有對應關係,可以拿來核對接線 |
 
 ---
@@ -190,11 +197,11 @@ MCC 那邊還沒有。
 |---|---|---|---|---|
 | 1 | ✅ 我們這邊已修 | 韌體的 `RP` / `TP` 查詢會**順便讓轉盤歸位**;舊版 `HttpCrane` 每 2 秒查一次所有軸 | 轉盤會一直自己歸位 | 2026-11-24 改成不主動查位置,以 MCC 作業結束時回報的 `positions` 為準。**MCC 實作作業時也不要在中途查 `RP` / `TP`** |
 | 2 | 🔴 | **行程對不上**:19 根軸有 14 根超過韌體上限。例如 `hats.z` 需要 3700 mm(Z 上限 300)、`speakers.x` 需要 1500 mm(X 上限 1000)、`hats.head` 要到 −15°(T 只有 0–90°) | 韌體回 `DONE` 加一行 `Exceeded`,機構不動 → 擺位全部記成未套用 | 確認真機的行程。韌體上限是校正量出來的,3D 頁的數字是照房間規格畫的,兩邊要對齊 |
-| 3 | 🟡 | 軸接在哪台 Pi **寫死**成 `pi-001` … `pi-007`,但 MCC 範例是 `pi-01` 格式,而且接線還沒對過 | 找不到裝置,狀態顯示 `missing` | 搬到設定檔;開機時用 Pi 回報的 `rig_name` 和 `board` 核對 |
-| 4 | 🟡 | `TM`(傾角)**目前不會真的驅動機構**,只會更新內部數值 | 傾角回報到位,其實沒動 → 數據錯了卻看起來正常 | 韌體修好前,`hats.head` 一律記成未套用 |
+| 3 | 🟡 | 2026-12-04 改成 `pi-01` … `pi-07`、照 MCC `room.json` 接線,但兩張表各存一份,而且接線**還沒在現場核對**(那邊每列都標 GUESS) | 接錯台:動到別的機構 | 現場核對後兩邊一起改;之後可以改成開機時跟 MCC 要對照表 |
+| 4 | ✅ 不再適用 | 舊韌體的 `TM`(傾角)不會真的動 | — | 新韌體沒有傾角指令:`hats.head` 改成沒接線,不送給 MCC |
 | 5 | ✅ 已修 | 舊版移動逾時寫死 90 秒,Pi 預設 130 | 長距離移動被誤判失敗 | 每個指令的逾時交給 MCC(它本來就用 Pi 回報的值);我們只有整個換擺位的總逾時(`move_timeout_sec`,預設 900 秒) |
 | 6 | ✅ 已修 | 沒有帶 `API_TOKEN` | MCC 設了 token 之後全部 `401` | `.env` 填 `ACQUA_SETUP_CONTROLLER_TOKEN`,會送 `Authorization: Bearer` |
-| 7 | 🟡 | 「校正 / 歸位」沒有對外 API。MCC 的 Home all 是**瀏覽器**依序送的,關掉頁面就斷了 | 過夜批次沒辦法在開跑前確保機構已歸位 | MCC 加 `POST /api/motion/home`(見 §7) |
+| 7 | ✅ MCC 處理 | 「校正 / 歸位」沒有對外 API | 過夜批次沒辦法在開跑前確保機構已歸位 | MCC 的移動作業會先把沒歸位過(或 Arduino 重開過)的軸歸位再移動。校正(`C`)仍要在 MCC 網頁手動做一次 |
 | 8 | 🟡 MCC | 有人在 MCC 網頁手動操作時,作業會被 `409` 拒絕 | 那一筆記成未套用 | 由 MCC 決定:作業內遇到單台忙碌時要等一下再送,還是直接拒絕並寫清楚原因 |
 | 9 | ✅ 已移除 | 舊版解析位置查詢回應的方式跟韌體文件不同 | — | 不再查位置,這段程式已刪除 |
 | 10 | ✅ 已移除 | 舊版每 2 秒輪詢,讓 MCC 一直在檢查狀態 | — | 只在作業進行中每秒查一次進度,作業結束就停 |
@@ -204,8 +211,9 @@ MCC 那邊還沒有。
 ![轉盤一直歸位](docs/diagrams/11_issue_homing.svg)
 
 > 目前 `.env` 的 `ACQUA_SETUP_CONTROLLER` 是空的,所以用的是 `MockCrane`,**上面的問題都還沒對真機造成影響**。
-> 要填它,得先等 MCC 實作 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md);接真機前還要先解決第 2 項(行程)。
-> 在那之前可以用 `tools/fake_mcc.py` 當 MCC 把整條路跑通。
+> MCC 已實作 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md),可以先接 MCC 的模擬模式(3D 房間頁的
+> Simulation)把整條路跑通;接真機前還要先解決第 2 項(行程)和第 3 項(核對接線)。
+> 也可以用 `tools/fake_mcc.py` 當 MCC。
 
 ---
 
@@ -236,10 +244,10 @@ ACQUA Automation 負責                  MCC 負責
 | 誰 | 狀態 |
 |---|---|
 | ACQUA Automation | ✅ `HttpCrane` 已改成送作業、輪詢進度;`tools/test_mcc_jobs.py` 與 `test_hook_bridge`(經假 MCC)全過 |
-| MCC | ⬜ 照 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md) 加 `POST /api/motion/jobs`、`GET /api/motion/jobs/<id>` |
+| MCC | ✅ `mcc/routes/motion.py`:`POST /api/motion/jobs`、`GET /api/motion/jobs/<id>`,鍵是 `SXMA` / `SYMA` / `SZMA` / `RM` / `ESP` / `TO` |
 | 測試用 | `tools/fake_mcc.py`:照規格回應的假 MCC,可以單獨跑 |
 
-MCC 內部之後可以怎麼做(示意,待 MCC 設計):
+MCC 收到作業後實際怎麼走:
 
 ![MCC 移動作業](docs/diagrams/12_proposed_motion.svg)
 

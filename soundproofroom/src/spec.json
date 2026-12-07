@@ -30,7 +30,7 @@
   "speakerStand": {
     "base": { "width": 0.50, "height": 0.06, "depth": 0.46 },
     "post": { "size": 0.09 },
-    "lift": { "min": 0.80, "max": 1.80, "default": 1.30 },
+    "lift": { "min": 0.82, "max": 1.80, "default": 1.30 },
     "_src": "base 台車底盤、post 立柱方管邊長:構造 ・ lift 陣列中心離地(立柱伸縮):推估"
   },
 

@@ -1,32 +1,28 @@
-%% MCC 內部可以怎麼做(示意,待 MCC 設計)。我們這邊只送作業、查進度,見 07
+%% MCC 收到移動作業後實際怎麼走(mcc/routes/motion.py → mcc/room/jobs.py)。我們這邊只送作業、查進度,見 07
 sequenceDiagram
     autonumber
-    participant C as SetupCoordinator
     participant H as HttpCrane
-    participant M as MCC 移動作業(待開發)
-    participant P1 as Pi 01
-    participant P2 as Pi 03
+    participant M as MCC 移動作業
+    participant P5 as pi-05 HAT cart
+    participant P1 as pi-01 Camera lift cart
 
-    Note over C,M: 批次開跑前(之後再接,目前不會呼叫)
-    C->>H: home_all()
-    H->>M: POST /api/motion/home
-    M->>P1: SXC / SXH …
-    M->>P2: SZC / SZH / RC / RH …
-    M-->>H: done
-
-    Note over C,M: 每次換擺位
-    C->>H: apply(擺位)
     H->>M: POST /api/motion/jobs {targets}
-    M-->>H: job_id
-    M->>M: 依碰撞規則排順序
-    par 不同 Pi 同時動
-        M->>P1: SYM,…
-    and
-        M->>P2: SYM,…(先升高)
-        M->>P2: SZM,…(再橫移)
-    end
-    loop 輪詢
+    M->>M: 每個 (Pi, 指令) 查軸對照表 room.json
+    M->>M: 送出前全部檢查:裝置在線、韌體限制、行程
+    M-->>H: 202 job_id
+
+    Note over M,P1: 照軸對照表的順序,一次一根軸
+    M->>P5: SYH(這根軸還沒歸位過 / Arduino 重開過)
+    P5-->>M: DONE
+    M->>P5: SYMA,3350
+    P5-->>M: DONE
+    M->>P5: RM,0
+    P5-->>M: DONE
+    M->>P1: ESP,130(升降不用歸位)
+    P1-->>M: DONE
+
+    loop 每秒
         H->>M: GET /api/motion/jobs/{id}
-        M-->>H: running / done / error
+        M-->>H: running / done(+ positions)/ error
     end
-    H-->>C: busy() = false
+    Note over M: 任一步 ERR / 逾時 / Exceeded Max travel → 整個作業 error,後面的軸不再動

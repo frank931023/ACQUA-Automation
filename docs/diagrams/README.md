@@ -13,10 +13,10 @@
 | `06_before_item` | 每一筆量測前要不要移動的決策流程 |
 | `07_seq_command` | 一個擺位走完整條路:送 MCC 作業 → MCC 驅動 Pi → 回報 |
 | `08_data_model` | 資料關係:標籤 → 擺位 → 軸 → 裝置 → 韌體 |
-| `09_device_state` | MCC 的裝置狀態 |
+| `09_device_state` | MCC 的裝置狀態(含還沒有 IP 的 no-ip) |
 | `10_deployment` | 部署:什麼跑在哪 |
 | `11_issue_homing` | 問題 1(舊版,已修):位置輪詢讓轉盤一直歸位 |
-| `12_proposed_motion` | MCC 內部可以怎麼做(示意,待 MCC 設計) |
+| `12_proposed_motion` | MCC 收到移動作業後實際怎麼走(一次一根軸、需要時先歸位) |
 | `13_roadmap` | 接上真機的建議順序 |
 
 ## 重新產生

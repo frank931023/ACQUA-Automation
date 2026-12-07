@@ -4,7 +4,7 @@ erDiagram
     SETUP_TAG }o--|| ROOM_SETUP : "用名稱對應"
     ROOM_SETUP ||--|{ AXIS_TARGET : "axes"
     AXIS_TARGET }o--|| AXIS : "鍵 = axis id"
-    AXIS }o--|| DEVICE : "pi(目前寫死)"
+    AXIS }o--o| DEVICE : "pi(同 MCC room.json;None = 沒接線)"
     DEVICE ||--|| PI_APP : "pi_id = PI_ID"
     PI_APP ||--|| ARDUINO : "Serial"
 
@@ -29,19 +29,20 @@ erDiagram
     }
     AXIS {
         string id "hats.z"
-        string ch "SX SY SZ R T"
+        string ch "SX SY SZ R E T"
         float lo "韌體 0 點"
         float hi
         string unit "m 或 deg"
     }
     DEVICE {
         string pi_id "MCC 裝置"
-        string host
+        string host "空 = 還沒有 IP"
+        string cart "車種"
         json park "停車位置"
     }
     PI_APP {
         string PI_ID
-        string BOARD "mega 或 uno"
+        string CART "camera-lift ceiling dixie hat table"
         int COMMAND_TIMEOUT "預設 130"
         string rig_name "韌體回報"
     }

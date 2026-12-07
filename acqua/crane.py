@@ -3,7 +3,7 @@
 
 這一層存在的理由
 ────────────────
-3D 頁面講的是「HATS 的 MRP 高度是 1.20 公尺」,韌體講的是「SYM,450」。
+3D 頁面講的是「HATS 的 MRP 高度是 1.20 公尺」,韌體講的是「SZMA,450」。
 中間差了三件事:單位(公尺/公釐)、原點(場景以房間中心為 0,韌體以行程
 起點為 0)、以及「哪一根軸在哪一台 Pi 上」。
 
@@ -42,43 +42,93 @@ from urllib.request import Request, urlopen
 
 
 @dataclass(frozen=True)
+class Channel:
+    """韌體的一種軸(照 commandFromSinh.md 的指令表,與 MCC 的 mcc/room/axes.py 一致)。
+
+    key     送給 MCC 的目標鍵 = 韌體的絕對移動指令(SXMA / RM / ESP / TO …)
+    kind    單位換算方式:
+              rail  滑台。韌體 0 = 歸位開關 = 行程的 lo,往上是公釐
+              deg   轉盤。度數直接過
+              cm    相機升降(ESP)。離地絕對公分,不用歸位
+              mm    桌子(TO)。絕對公釐
+    """
+    key: str
+    kind: str
+
+
+CHANNELS = {
+    "SX": Channel("SXMA", "rail"),
+    "SY": Channel("SYMA", "rail"),
+    "SZ": Channel("SZMA", "rail"),
+    "R":  Channel("RM", "deg"),       # -180 … 180
+    "E":  Channel("ESP", "cm"),       # 82 … 182 cm
+    "T":  Channel("TO", "mm"),        # 725 … 775 mm
+}
+
+
+@dataclass(frozen=True)
 class Axis:
     """一根可動的自由度。
 
     id      場景側的邏輯代號(與 soundproofroom/src/main.js 的 PANEL 一致,也是
             setup 檔裡的鍵 —— 改名字會讓存好的 setup 對不上,別改)
-    pi      這根軸接在哪一台 Raspberry Pi 上
-    ch      韌體的軸前綴。'SX'/'SY'/'SZ' 是滑台,'R' 轉盤,'T' 傾角。
-            指令由前綴組出來:移動 <ch>M,<值> ・ 查詢 <ch>P ・
-            校正 <ch>C ・ 歸位 <ch>H。送給 MCC 的目標用 <ch>M 當鍵
-    lo/hi   場景座標的行程兩端。**韌體的 0 對應 lo**(見 to_device)
-    unit    'm' 線性軸(公尺,對韌體換成公釐)/ 'deg' 旋轉軸(直接給度數)
+    pi      這根軸接在哪一台 Raspberry Pi 上(pi-01 … pi-07)。None = 還沒接線:
+            3D 頁照樣能擺,但不會送給 MCC(見 targets_by_device)
+    ch      韌體的軸(CHANNELS 的鍵):'SX'/'SY'/'SZ' 滑台、'R' 轉盤、'E' 相機升降、
+            'T' 桌子。pi 是 None 時也是 None
+    lo/hi   場景座標的行程兩端。滑台的**韌體 0 對應 lo**(見 to_device)
+    unit    'm' 線性(公尺)/ 'deg' 旋轉(度)
     speed   標稱速度,場景單位 / 秒。只用來估計預估時間與模擬,不會送給韌體
     """
     id: str
-    pi: str
-    ch: str
+    pi: str | None
+    ch: str | None
     lo: float
     hi: float
     label: str
     unit: str = "m"
     speed: float = 0.07
 
+    @property
+    def wired(self) -> bool:
+        return bool(self.pi and self.ch)
+
+    @property
+    def move_key(self) -> str | None:
+        """送給 MCC 的目標鍵(SXMA / ESP …);沒接線是 None。"""
+        return CHANNELS[self.ch].key if self.wired else None
+
+    @property
+    def _kind(self) -> str:
+        if self.wired:
+            return CHANNELS[self.ch].kind
+        return "deg" if self.unit == "deg" else "rail"
+
     # ── 單位與原點換算 ──────────────────────────────
     def to_device(self, scene: float) -> int:
         """場景座標 → 韌體數值。
 
-        線性軸:韌體的行程是「從機械原點算起的公釐數」,不會有負的;
-        場景的 X 是以房間中心為 0、兩邊各一半。所以要先減掉 lo 再乘 1000。
-        旋轉軸沒有這個問題,度數直接過。
+        滑台:韌體的行程是「從歸位開關算起的公釐數」,不會有負的;場景的 X 是以
+        房間中心為 0、兩邊各一半。所以要先減掉 lo 再乘 1000。
+        轉盤直接給度數;相機升降(ESP)是離地公分、桌子(TO)是公釐,都是絕對值。
         """
-        if self.unit == "deg":
+        kind = self._kind
+        if kind == "deg":
             return int(round(scene))
+        if kind == "cm":
+            return int(round(scene * 100.0))
+        if kind == "mm":
+            return int(round(scene * 1000.0))
         return int(round((scene - self.lo) * 1000.0))
 
     def to_scene(self, device: float) -> float:
-        if self.unit == "deg":
+        kind = self._kind
+        if kind == "deg":
             return float(device)
+        if kind == "cm":
+            return float(device) / 100.0
+        if kind == "mm":
+            return float(device) / 1000.0
         return self.lo + float(device) / 1000.0
 
     def clamp(self, scene: float) -> float:
@@ -86,51 +136,63 @@ class Axis:
 
     # ── 指令字串 ────────────────────────────────────
     def cmd_move(self, scene: float) -> str:
-        return f"{self.ch}M,{self.to_device(scene)}"
+        if not self.wired:
+            return "(not wired)"
+        return f"{self.move_key},{self.to_device(scene)}"
 
     def travel_seconds(self, a: float, b: float) -> float:
         return abs(b - a) / max(self.speed, 1e-6)
 
 
-#: 一台 Pi = 一組天車 = 一個可動總成。行程數字與 soundproofroom/src/spec.json
-#: 同源 —— 但**刻意各存一份**:後端絕對不能拿前端送來的範圍當行程上限,
+#: 一台 Pi = 一台台車(cart)。行程數字與 soundproofroom/src/spec.json 同源 ——
+#: 但**刻意各存一份**:後端絕對不能拿前端送來的範圍當行程上限,
 #: 不然瀏覽器改個數字就能把機構送去撞牆。兩邊不一致時由 /api/room/axes
 #: 交叉比對並在 3D 頁上示警(見 main.js 的 checkLimits)。
 #:
-#: ⚠️ [待確認] pi_id 與哪個總成配對,要照現場接線對一次。
+#: 接線照天車控制中心的 mcc/room.json(那邊每一列都標 GUESS,還沒在現場核對)。
+#: ⚠️ 改了那邊就要改這裡,兩張表的 pi / ch 要一樣。
+#:     pi-01 Camera lift cart     ESP 升降(載著 8 顆喇叭)、SXML/SXMR 相機滑台
+#:     pi-02 Front ceiling cart   SX / SY / SZ / R
+#:     pi-03 Rear ceiling cart    SX / SY / SZ / R
+#:     pi-04 Dixie cart           R(只有上 / 下兩個位置)、SY
+#:     pi-05 HAT cart             SX / SY / SZ / R
+#:     pi-06 Front table cart     TO 桌高、SY
+#:     pi-07 Rear table cart      TO 桌高、SY
+#: 韌體的限制(ESP 82–182 cm、TO 725–775 mm、RM ±180°)由 MCC 把關:超出的目標
+#: 整個作業會被拒絕,錯誤訊息會講是哪一根。
 AXES = {
-    # ── 喇叭陣列台車(落地,pi-001)──
-    "speakers.x":    Axis("speakers.x",    "pi-001", "SX", -0.75, 0.75, "Speaker array - traverse X"),
-    "speakers.lift": Axis("speakers.lift", "pi-001", "SY",  0.80, 1.80, "Speaker array - centre height"),
+    # ── 喇叭陣列(Camera lift cart 的升降,pi-01)──
+    "speakers.x":    Axis("speakers.x",    None,    None, -0.75, 0.75, "Speaker array - traverse X"),
+    "speakers.lift": Axis("speakers.lift", "pi-01", "E",   0.82, 1.80, "Speaker array - centre height"),
 
-    # ── 大螢幕(pi-002)──
-    "screen.z":    Axis("screen.z",    "pi-002", "SZ", 1.20, 2.35, "Large screen - depth Z"),
-    "screen.lift": Axis("screen.lift", "pi-002", "SY", 0.70, 1.90, "Large screen - centre height"),
+    # ── 大螢幕(韌體清單裡沒有它的台車)──
+    "screen.z":    Axis("screen.z",    None, None, 1.20, 2.35, "Large screen - depth Z"),
+    "screen.lift": Axis("screen.lift", None, None, 0.70, 1.90, "Large screen - centre height"),
 
-    # ── HATS 平台(雙層軌 + 轉盤 + 頭部傾角,pi-003)──
-    "hats.z":    Axis("hats.z",    "pi-003", "SZ", -1.85, 1.85, "HATS - depth Z (lower rail)"),
-    "hats.x":    Axis("hats.x",    "pi-003", "SX", -0.55, 0.55, "HATS - lateral X (upper rail)"),
-    "hats.mrp":  Axis("hats.mrp",  "pi-003", "SY",  0.75, 1.50, "HATS - MRP height"),
-    "hats.rot":  Axis("hats.rot",  "pi-003", "R", -180.0, 180.0, "HATS - turntable angle",
+    # ── HATS 平台(HAT cart,pi-05)──
+    "hats.z":    Axis("hats.z",    "pi-05", "SY", -1.85, 1.85, "HATS - depth Z (lower rail)"),
+    "hats.x":    Axis("hats.x",    "pi-05", "SX", -0.55, 0.55, "HATS - lateral X (upper rail)"),
+    "hats.mrp":  Axis("hats.mrp",  "pi-05", "SZ",  0.75, 1.50, "HATS - MRP height"),
+    "hats.rot":  Axis("hats.rot",  "pi-05", "R", -180.0, 180.0, "HATS - turntable angle",
                       unit="deg", speed=12.0),
-    "hats.head": Axis("hats.head", "pi-003", "T",  -15.0, 35.0, "HATS - head pitch",
-                      unit="deg", speed=6.0),
+    "hats.head": Axis("hats.head", None, None,  -15.0, 35.0, "HATS - head pitch",
+                      unit="deg", speed=6.0),     # HAT cart 韌體沒有頭部傾角
 
-    # ── 前方 DUT 升降台(pi-004)──
-    "tableFront.z":    Axis("tableFront.z",    "pi-004", "SZ", 0.55, 2.00, "Front DUT table - depth Z"),
-    "tableFront.lift": Axis("tableFront.lift", "pi-004", "SY", 0.40, 2.30, "Front DUT table - height"),
+    # ── 前方 DUT 桌(Front table cart,pi-06)──
+    "tableFront.z":    Axis("tableFront.z",    "pi-06", "SY", 0.55, 2.00, "Front DUT table - depth Z"),
+    "tableFront.lift": Axis("tableFront.lift", None,    None, 0.40, 2.30, "Front DUT table - height"),
 
-    # ── 後方 Dixie 升降台(pi-005)──
-    "tableBack.z":    Axis("tableBack.z",    "pi-005", "SZ", -2.00, -0.55, "Rear Dixie table - depth Z"),
-    "tableBack.lift": Axis("tableBack.lift", "pi-005", "SY",  0.40,  2.30, "Rear Dixie table - height"),
+    # ── 後方 Dixie 桌(Rear table cart,pi-07;也可能是 Dixie cart pi-04,待確認)──
+    "tableBack.z":    Axis("tableBack.z",    "pi-07", "SY", -2.00, -0.55, "Rear Dixie table - depth Z"),
+    "tableBack.lift": Axis("tableBack.lift", None,    None,  0.40,  2.30, "Rear Dixie table - height"),
 
-    # ── 天花板麥克風吊架 ×2(各一台,pi-006 / pi-007)──
-    "micRig1.x": Axis("micRig1.x", "pi-006", "SX", -1.10, 1.10, "Mic rig 1 - lateral X"),
-    "micRig1.z": Axis("micRig1.z", "pi-006", "SZ", -1.30, 1.70, "Mic rig 1 - depth Z"),
-    "micRig1.h": Axis("micRig1.h", "pi-006", "SY",  0.70, 1.50, "Mic rig 1 - height Y"),
-    "micRig2.x": Axis("micRig2.x", "pi-007", "SX", -1.10, 1.10, "Mic rig 2 - lateral X"),
-    "micRig2.z": Axis("micRig2.z", "pi-007", "SZ", -1.30, 1.70, "Mic rig 2 - depth Z"),
-    "micRig2.h": Axis("micRig2.h", "pi-007", "SY",  0.70, 1.50, "Mic rig 2 - height Y"),
+    # ── 天花板麥克風吊架 ×2(Front / Rear ceiling cart,pi-02 / pi-03)──
+    "micRig1.x": Axis("micRig1.x", "pi-02", "SX", -1.10, 1.10, "Mic rig 1 - lateral X"),
+    "micRig1.z": Axis("micRig1.z", "pi-02", "SY", -1.30, 1.70, "Mic rig 1 - depth Z"),
+    "micRig1.h": Axis("micRig1.h", "pi-02", "SZ",  0.70, 1.50, "Mic rig 1 - height Y"),
+    "micRig2.x": Axis("micRig2.x", "pi-03", "SX", -1.10, 1.10, "Mic rig 2 - lateral X"),
+    "micRig2.z": Axis("micRig2.z", "pi-03", "SY", -1.30, 1.70, "Mic rig 2 - depth Z"),
+    "micRig2.h": Axis("micRig2.h", "pi-03", "SZ",  0.70, 1.50, "Mic rig 2 - height Y"),
 }
 
 #: 開機時的「假設位置」(標成推估)。第一次作業完成後就換成 MCC 回報的位置。用 spec.json 的 default 而不是行程中點 —— 跟 3D 頁一打開的畫面一致。
@@ -147,7 +209,7 @@ HOME = {
 def axes_manifest() -> list:
     """軸清單(行程以場景單位表示)。3D 頁拿來跟 spec.json 交叉比對,
     擺位詳細頁拿來做範圍提示。"""
-    return [{"id": a.id, "pi": a.pi, "ch": a.ch, "label": a.label,
+    return [{"id": a.id, "pi": a.pi, "ch": a.ch, "key": a.move_key, "label": a.label,
              "unit": a.unit, "min": a.lo, "max": a.hi, "speed": a.speed}
             for a in AXES.values()]
 
@@ -170,16 +232,19 @@ def axes_manifest() -> list:
 
 
 def targets_by_device(moves) -> dict:
-    """[(axis_id, 場景值), ...] → {pi: {"<ch>M": 韌體值}}。
+    """[(axis_id, 場景值), ...] → {pi: {"<移動指令>": 韌體值}}。
 
-    鍵用韌體的移動指令名稱(SXM / SZM / RM …),跟 MCC 既有的停車位置
+    鍵用韌體的絕對移動指令(SXMA / SYMA / SZMA / RM / ESP / TO),跟 MCC 的停車位置
     (PATCH /api/pi/<id> 的 park)同一種格式。單位換算只在這裡做一次:
     MCC 只看得到韌體數值,不需要知道房間座標。
+
+    還沒接線的軸(pi 是 None)不送 —— MCC 那邊也沒有它。
     """
     out = {}
     for axis_id, value in moves:
         ax = AXES[axis_id]
-        out.setdefault(ax.pi, {})[ax.ch + "M"] = ax.to_device(value)
+        if ax.wired:
+            out.setdefault(ax.pi, {})[ax.move_key] = ax.to_device(value)
     return out
 
 
@@ -239,7 +304,7 @@ class CraneBridge:
             with self._lock:
                 start = self._pos.get(axis_id, ax.lo)
             steps.append({"axis": axis_id, "label": ax.label, "pi": ax.pi,
-                          "unit": ax.unit, "from": round(start, 4),
+                          "wired": ax.wired, "unit": ax.unit, "from": round(start, 4),
                           "to": round(t, 4), "state": "pending",
                           "command": ax.cmd_move(t),
                           "seconds": round(ax.travel_seconds(start, t), 1)})
@@ -347,6 +412,9 @@ class HttpCrane(CraneBridge):
 
     **不主動查位置**:韌體的 RP / TP 查詢會順便讓轉盤歸位。位置以 MCC 在作業
     結束時回報的 positions 為準;沒回報就當作到了目標(標成推估)。
+
+    還沒接線的軸不送給 MCC,當作到了目標(標成推估)。整個擺位都是沒接線的軸
+    時根本不呼叫 MCC,作業直接完成。
     """
 
     #: 作業進行中,多久問一次 MCC
@@ -390,13 +458,22 @@ class HttpCrane(CraneBridge):
             raise RuntimeError("Cannot reach the controller: %s" % (exc.reason,)) from exc
         except socket.timeout as exc:
             raise RuntimeError("Controller timed out") from exc
+        except OSError as exc:               # e.g. connection reset by the controller (Windows)
+            raise RuntimeError("Connection to the controller failed: %s" % exc) from exc
 
     # ── 送出 / 追蹤 ─────────────────────────────────
     def _start(self, job):
         moves = [(s["axis"], s["to"]) for s in job["steps"]]
+        targets = targets_by_device(moves)
+        if not targets:                      # 只有還沒接線的軸:沒有東西要 MCC 動
+            with self._lock:
+                self._remote_id = None
+            self._apply_positions(job, {})
+            self._finish(job, "done")
+            return
         code, body = self._call("POST", "/api/motion/jobs",
                                 {"label": job["label"],
-                                 "targets": targets_by_device(moves)})
+                                 "targets": targets})
         job_id = (body or {}).get("job_id")
         if code >= 400 or not job_id:
             raise RuntimeError("Controller refused the move (HTTP %d): %s"
@@ -436,12 +513,13 @@ class HttpCrane(CraneBridge):
             self._finish(job, state, str(remote.get("error") or state)[:300])
 
     def _apply_positions(self, job, reported):
-        """作業完成:有回報就用回報的位置,沒有就相信目標(標成推估)。"""
+        """作業完成:有回報就用回報的位置,沒有就相信目標(標成推估)。
+        還沒接線的軸一律相信目標(標成推估)。"""
         reported = reported if isinstance(reported, dict) else {}
         with self._lock:
             for step in job["steps"]:
                 ax = AXES[step["axis"]]
-                value = (reported.get(ax.pi) or {}).get(ax.ch + "M")
+                value = (reported.get(ax.pi) or {}).get(ax.move_key) if ax.wired else None
                 if isinstance(value, (int, float)):
                     self._pos[ax.id] = ax.clamp(ax.to_scene(value))
                     self._est[ax.id] = False
