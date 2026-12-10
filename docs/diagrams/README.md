@@ -16,7 +16,7 @@
 | `09_device_state` | MCC 的裝置狀態(含還沒有 IP 的 no-ip) |
 | `10_deployment` | 部署:什麼跑在哪 |
 | `11_issue_homing` | 問題 1(舊版,已修):位置輪詢讓轉盤一直歸位 |
-| `12_proposed_motion` | MCC 收到移動作業後實際怎麼走(一次一根軸、需要時先歸位) |
+| `12_proposed_motion` | MCC 收到移動作業後實際怎麼走(一次一根軸;圖裡的「先歸位」已改成:沒歸位的軸整個作業回 409,由人在 MCC 按 Home) |
 | `13_roadmap` | 接上真機的建議順序 |
 
 ## 重新產生

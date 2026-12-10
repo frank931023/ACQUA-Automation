@@ -62,7 +62,7 @@
 
 ### 2.2 MCC(pc-led-controller)
 
-- 裝置清單(`data/pi_config.json`):`pi_id` → host / port / 名稱 / 停車位置。
+- 裝置清單 = Ansible 的 `deploy/ansible/inventory.yml`(`pi_id` → host / port / 名稱 / 車種);網頁上設的顯示名稱、停車位置存在 `data/device_settings.json`。
 - 背景每 5 秒檢查每台 Pi 的狀態:`online` / `busy` / `no-arduino` / `offline`。**30 秒沒有任何 API 呼叫就暫停檢查。**
 - **一台裝置一次只跑一個指令**,前一個沒結束就回 `409`。Pi 本身也會擋,所以從 Pi 本機網頁送的指令一樣擋得住。
 - 指令逾時以 Pi 回報的值為準,自己再多等 5 秒。
@@ -77,7 +77,8 @@ MCC 眼中一台裝置的狀態:
 ### 2.3 Pi 控制端(pi-arduino-connection-test-0717)
 
 - 一台 Pi 接一片 Arduino。`.env` 裡的 `PI_ID`、`BOARD`(`mega` / `uno`)、序列埠、逾時,每台各自設定。
-- 把指令補上換行寫進 Serial,一直讀到 `DONE` 或 `ERR` 為止。韌體穿插的心跳行(`HB,...`)在這裡就濾掉了。
+- 把指令補上換行寫進 Serial,一直讀到 `OK` 或 `ERROR` 為止。韌體穿插的心跳行(`HB,...`)和結果後面的提示字元 `>> ` 在這裡就濾掉了。
+- 每個指令(不論誰送的)和 Arduino 回的每一行記在 Pi 的 `/api/log`(最近 50 筆),MCC 的 Devices 頁就顯示它。
 - 在 `/api/status` 回報 `board`、`rig_name`、`command_timeout`、`max_command_timeout`、`app_version`。
 - 也有本機網頁 `http://<Pi>:5000/`。
 
@@ -115,9 +116,9 @@ crane.AXES["hats.z"]    Axis(pi="pi-05", ch="SY", lo=-1.85, hi=1.85, unit="m")
       ▼
 MCC                     POST /api/motion/jobs
                         {"label": "Center_1m", "targets": {"pi-05": {"SYMA": 2250, "RM": 90, ...}, ...}}
-      │ MCC 決定順序、需要時先歸位、檢查韌體限制
+      │ MCC 決定順序、檢查韌體限制與是否已歸位(不會自動歸位)
       ▼
-Pi → Arduino            "SYMA,2250\n" → … "DONE"(或多一行 "Exceeded Max travel.")
+Pi → Arduino            "SYMA,2250\n" → … "OK"(做不了是 "Exceeded Max travel." + "ERROR")
 ```
 
 **滑台的韌體 0 = 歸位開關 = 我們設定的 `lo`。** 相機升降 `ESP` 是離地公分、桌子 `TO` 是公釐,
@@ -138,9 +139,9 @@ Pi → Arduino            "SYMA,2250\n" → … "DONE"(或多一行 "Exceeded Ma
 | 送出作業 | `POST /api/motion/jobs` `{label, targets}` | `targets` = `{pi_id: {"SZMA": 公釐, "RM": 度, "ESP": 公分, "TO": 公釐}}`,跟 MCC 的 `park` 同格式。回 `job_id` |
 | 查進度 | `GET /api/motion/jobs/<job_id>` | `state`:`queued` / `running` / `done` / `error` / `aborted`;選填 `positions` = 結束時實際位置 |
 | (尚未使用)裝置狀態 | `GET /api/pis` | 開跑前可以拿來確認每台 Pi 都在線 |
-| (不需要)歸位 | — | MCC 在作業裡自己處理:沒歸位過的軸先歸位再移動 |
+| (不需要)歸位 | — | 由人在 MCC 的 Devices 頁按 Home(或 Home all devices);MCC 不會自動歸位,作業裡有沒歸位的軸就整個回 `409` |
 
-狀態碼:`400` 內容不對(含超出韌體限制)、`401` token 不對、`409` 已有作業在跑或裝置正忙、`503` 裝置離線或還沒有 IP。
+狀態碼:`400` 內容不對(含超出韌體限制)、`401` token 不對、`409` 已有作業在跑、裝置正忙,或某根軸自 Arduino 重開後還沒 Home、`503` 裝置離線或還沒有 IP。
 被拒絕或作業 `error` 時,那一筆記成「擺位未套用」(附 MCC 給的原因),照常量測。
 有設 `API_TOKEN` 的話,`.env` 填 `ACQUA_SETUP_CONTROLLER_TOKEN`。
 
@@ -172,7 +173,7 @@ Pi → Arduino            "SYMA,2250\n" → … "DONE"(或多一行 "Exceeded Ma
 | `?` | 回報天車名稱 | 全部 |
 
 **滑台、轉盤、桌子移動前必須先校正和歸位**,否則移動會回 `Exceeded Max travel.`。
-MCC 的作業會自己先歸位。
+MCC 不會自動歸位:Arduino 重開機(Pi 重開、重新部署、USB 重插)後,要先在 MCC 的 Devices 頁按 Home,否則作業回 `409`(那一筆記成擺位未套用)。
 
 ---
 
@@ -196,7 +197,7 @@ MCC 的作業會自己先歸位。
 | # | 狀態 | 問題 | 後果 | 建議 / 處理 |
 |---|---|---|---|---|
 | 1 | ✅ 我們這邊已修 | 韌體的 `RP` / `TP` 查詢會**順便讓轉盤歸位**;舊版 `HttpCrane` 每 2 秒查一次所有軸 | 轉盤會一直自己歸位 | 2026-11-24 改成不主動查位置,以 MCC 作業結束時回報的 `positions` 為準。**MCC 實作作業時也不要在中途查 `RP` / `TP`** |
-| 2 | 🔴 | **行程對不上**:19 根軸有 14 根超過韌體上限。例如 `hats.z` 需要 3700 mm(Z 上限 300)、`speakers.x` 需要 1500 mm(X 上限 1000)、`hats.head` 要到 −15°(T 只有 0–90°) | 韌體回 `DONE` 加一行 `Exceeded`,機構不動 → 擺位全部記成未套用 | 確認真機的行程。韌體上限是校正量出來的,3D 頁的數字是照房間規格畫的,兩邊要對齊 |
+| 2 | 🔴 | **行程對不上**:19 根軸有 14 根超過韌體上限。例如 `hats.z` 需要 3700 mm(Z 上限 300)、`speakers.x` 需要 1500 mm(X 上限 1000)、`hats.head` 要到 −15°(T 只有 0–90°) | 韌體回 `Exceeded Max travel.` + `ERROR`,機構不動 → 擺位全部記成未套用 | 確認真機的行程。韌體上限是校正量出來的,3D 頁的數字是照房間規格畫的,兩邊要對齊 |
 | 3 | 🟡 | 2026-12-04 改成 `pi-01` … `pi-07`、照 MCC `room.json` 接線,但兩張表各存一份,而且接線**還沒在現場核對**(那邊每列都標 GUESS) | 接錯台:動到別的機構 | 現場核對後兩邊一起改;之後可以改成開機時跟 MCC 要對照表 |
 | 4 | ✅ 不再適用 | 舊韌體的 `TM`(傾角)不會真的動 | — | 新韌體沒有傾角指令:`hats.head` 改成沒接線,不送給 MCC |
 | 5 | ✅ 已修 | 舊版移動逾時寫死 90 秒,Pi 預設 130 | 長距離移動被誤判失敗 | 每個指令的逾時交給 MCC(它本來就用 Pi 回報的值);我們只有整個換擺位的總逾時(`move_timeout_sec`,預設 900 秒) |
@@ -301,14 +302,14 @@ MCC 收到作業後實際怎麼走:
 
 ## 10. 小細節與坑
 
-- **超出行程不算錯誤**:韌體仍以 `DONE` 收尾,只多一行 `Exceeded Max travel.`。三邊都要掃這一行(MCC 網頁、我們的 `HttpCrane` 都有掃)。
+- **超出範圍會被韌體拒絕**:回一行原因(`Exceeded Max travel.`、升降機的 `Range must be between 82cm to 182cm`)再加 `ERROR`,機構不動。MCC 把它當成那一軸失敗,我們這邊從 job 的 `error` 看到原因。
 - **擺位用名稱對應**:在網頁上改擺位名稱,ACQUA 裡的標籤就對不上了。改名前先用 `tools/setup_inventory.py` 看有哪些測項在用。
 - **找不到擺位或移動失敗都不會擋量測**,只會記進跑完的摘要。這是刻意的:過夜跑不能因為機構卡住就整批停下。代價是要記得看摘要。
 - **到位判斷的容許誤差**:線性軸 1 cm、角度 1°(`setupcoord.POSITION_TOLERANCE`)。
 - **後端有自己的一份行程表**:不採用前端送來的範圍,避免瀏覽器改個數字就把機構送去撞牆。和 3D 頁不一致時,UI 會示警。
 - **MCC 只能跑 1 個 worker**:狀態快取和指令鎖都在記憶體裡,多開 worker 會各自上鎖。
-- **MCC 的指令紀錄只存在瀏覽器分頁裡**,重新整理就沒了。要追查移動紀錄,看我們這邊的 log。
+- **MCC 的指令紀錄存在每台 Pi 的記憶體裡**(最近 50 筆),Pi 容器重啟就沒了。要追查長期的移動紀錄,看我們這邊的 log。
 - **MCC 的 `API_TOKEN` 只是共用密碼**,沒有 HTTPS;Pi 的 API 完全沒有驗證。只能在受信任的區網使用。
-- **指令必須單行**:中間夾換行會變成兩個指令,但 Pi 只等一個 `DONE`,之後的回應全部錯位。
+- **指令必須單行**:中間夾換行會變成兩個指令,但 Pi 只等一個 `OK` / `ERROR`,之後的回應全部錯位。
 - **麥克風供電只在從網頁開跑時切換**。直接在 ACQUA 按開始,沿用卡上的現況。
 - **同一個 row id 在不同資料庫是不同的測項**。所以每次開跑都要帶 `ctx`(server | database | idProject),對不上就拒絕。

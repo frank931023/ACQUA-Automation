@@ -19,7 +19,7 @@ ACQUA Automation 跑測試時,換擺位會把 **「擺位名稱 + 每台 Pi 的�
 ACQUA Automation                         MCC
 ────────────────                         ───
 哪一筆測項要哪個擺位         ──POST──▶  收到 {label, targets}
-房間座標 → 韌體數值(換算在這邊)        查對照表、檢查韌體限制、需要時先歸位
+房間座標 → 韌體數值(換算在這邊)        查對照表、檢查韌體限制與是否已歸位
 每秒問一次進度               ──GET───▶  逐根送 SZMA / RM / ESP …
 等到 done 才開始量測         ◀─────────  回報 done / error + 最後位置
 ```
@@ -81,7 +81,7 @@ MCC 實際送給 Pi 的就是 `"<指令>,<數值>"`,例如 `SYMA,3350`。
 |---|---|---|
 | `400` | body 格式錯、裝置不在 MCC 的軸對照表(`room.json`)、不認得的指令鍵、那台 Pi 沒有那根軸、數值不是數字、超出韌體限制或行程 | `{"status":"error","error":"pi-01 ESP: 200 is outside its travel 82 … 182 cm"}` |
 | `401` | 有設 `API_TOKEN` 但沒帶或帶錯 | 同上格式 |
-| `409` | 已經有一個移動作業在跑,或某台裝置正忙(例如有人在網頁手動操作) | 同上格式 |
+| `409` | 已經有一個移動作業在跑,或某台裝置正忙(例如有人在網頁手動操作),或某根軸自 Arduino 重開後還沒 Home(MCC 不會自動歸位,要有人在 MCC 的 Devices 頁按 Home) | 同上格式,例如 `"error":"Some axes are not homed …: Not homed: micRig1.x (pi-02 SXH)"` |
 | `503` | 某台裝置 offline / no-arduino / **還沒有 IP**(還沒部署) | 同上格式 |
 
 ACQUA Automation 收到拒絕時:那一筆測項記成「擺位未套用」(附上 `error` 的文字),
@@ -122,13 +122,13 @@ Authorization: Bearer <API_TOKEN>        ← 同上
 
 ### `done` 的條件
 
-**每一個**送出去的指令都回了 `DONE`,**而且**回應裡沒有 `Exceeded Max travel.` 這一行。
+**每一個**送出去的指令都回了 `OK`。
 
-韌體超出行程時仍然以 `DONE` 收尾,只多一行 `Exceeded Max travel.`,機構其實沒動。
-MCC 這種情況回 `state: "error"`,`error` 寫是哪台哪根軸,例如
-`"pi-05 SZMA,3350: Exceeded Max travel (not calibrated / homed?)"`。
+韌體做不了就回 `ERROR`,前面一行是原因(超出行程的 `Exceeded Max travel.`、升降機的
+`Range must be between 82cm to 182cm`),機構沒動。MCC 這種情況回 `state: "error"`,
+`error` 寫是哪台哪根軸和原因,例如 `"pi-05 SZMA,3350: Exceeded Max travel (not calibrated / homed?)"`。
 
-韌體回 `ERR`、逾時、Pi 斷線,同樣是 `error`。
+逾時、Pi 斷線,同樣是 `error`。
 
 ---
 
