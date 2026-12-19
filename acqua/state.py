@@ -56,6 +56,12 @@ class SharedState:
         #: 無人值守時沒人看得到執行中的警告,所以要讓它活到跑完的摘要
         #: (見 acqua_scripts/SETUP_AUTOMATION_PLAN.md 防線 ⑤)。
         self.setup_not_applied = []
+        #: 換擺位失敗、序列停在某一筆前面等人按 Retry / Skip 時的內容。
+        #: {"setup_id","setup_name","row_id","title","reason","since"};沒在等是 None
+        self.setup_hold = None
+        #: 機構橋接是哪一種:"mock"(沒接 MCC,假裝成功)/ "http"(真的 MCC)。
+        #: 畫面要一直看得到 —— 「以為機構有動,其實是模擬的」是最貴的誤會。
+        self.crane_kind = None
         # ACQUA 開了對話框在等人時,把內容與按鈕端到 UI
         self.blocking_window = None    # {"hwnd","cls","title","buttons","message"}
         self.paused = False            # 逐項模式:停在兩筆之間
@@ -108,6 +114,8 @@ class SharedState:
                 "hardware_active": self.hardware_active,
                 "mic_power": self.mic_power,
                 "setup_not_applied": self.setup_not_applied,
+                "setup_hold": self.setup_hold,
+                "crane_kind": self.crane_kind,
                 "blocking_window": self.blocking_window,
                 "paused": self.paused,
                 "wizard_groups": self.wizard_groups,

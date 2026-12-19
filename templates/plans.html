@@ -131,6 +131,27 @@
          padding:9px 11px; background:var(--bg); }
   .det div { font-size:11px; padding:2px 0; }
   .det small { color:var(--muted); }
+
+  /* 切換點:「從這一筆開始是擺位 Y」。放在兩筆之間,只能在資料夾的邊界上 */
+  .det .swrow { display:flex; align-items:center; gap:8px; margin:3px 0;
+                padding:3px 8px; border-radius:6px; font-size:11px; }
+  .det .swrow.on { background:var(--brand-soft); color:var(--brand); }
+  .det .swrow.on b { font-weight:600; }
+  .det .swrow.add { padding:0 8px; opacity:.25; transition:opacity .12s; }
+  .det .swrow.add:hover, .det .swrow.add:focus-within { opacity:1; }
+  .det .swrow button { font-size:10px; padding:1px 7px; }
+  .det .swrow select { font-size:11px; padding:2px 6px; width:auto; }
+  .det .swrow .sp { flex:1; }
+  .between .su { color:var(--brand); }
+  .between .sx { color:var(--fail); }
+
+  /* 開跑前的擺位檢查 */
+  .pf div.r { font-size:12px; padding:6px 0; border-top:1px solid var(--line); }
+  .pf div.r b { display:block; }
+  .pf div.r small { color:var(--muted); }
+  .pf div.r .e { color:var(--fail); word-break:break-word; }
+  .pf div.r .k { color:var(--ok); }
+  .cranenote { font-size:11px; color:var(--warn); margin:0 0 8px; }
 </style>
 </head>
 <body>
@@ -179,6 +200,7 @@
       <button class="ghost" id="btn-clear">Clear</button>
     </div>
 
+    <div class="cranenote" id="crane-note" style="display:none"></div>
     <div id="seq" class="grow"><div class="empty">Empty — add plans from the left</div></div>
   </section>
 </main>
@@ -190,12 +212,28 @@
     <h3 id="dt-title">Plan details</h3>
     <div class="hint" id="dt-meta" style="margin:0"></div>
     <div class="hint" id="dt-desc" style="margin:6px 0 0"></div>
+    <!-- 切換點:在兩筆之間放「從這裡開始是擺位 Y」。擺位清單來自 MCC -->
     <div class="hint" id="dt-setup" style="margin:6px 0 0"></div>
     <div class="hint" id="dt-when" style="margin:6px 0 0"></div>
     <div class="det" id="dt-items"></div>
     <div class="acts">
       <button class="primary" id="dt-close">Close</button>
       <button id="dt-add">Add to sequence</button>
+    </div>
+  </div>
+</div>
+
+<!-- 開跑前的擺位檢查:有一個不行就不開跑 -->
+<div class="ov" id="pfov">
+  <div class="bx pf">
+    <h3>Setups are not ready</h3>
+    <p class="hint" style="margin:0 0 6px">The control center (MCC) refused some of the setups this
+      sequence switches to. Fix them on the MCC (Devices page, Home, …) and check again.
+      The sequence does not start until every setup passes.</p>
+    <div id="pf-list"></div>
+    <div class="acts">
+      <button class="primary" id="pf-again">Check again</button>
+      <button id="pf-close">Close</button>
     </div>
   </div>
 </div>
@@ -249,6 +287,18 @@
       <div id="dn-steps"></div>
       <div id="dn-files"></div>
       <div id="dn-left" style="font-size:11px;color:var(--muted);margin-top:8px"></div>
+    </div>
+    <div class="cranenote" id="r-crane" style="display:none;margin-top:10px"></div>
+    <!-- 換擺位失敗:序列停在這一筆前面,等人決定 -->
+    <div class="blk" id="r-hold" style="display:none">
+      <div class="h">Setup switch failed — the sequence is waiting</div>
+      <div id="hold-t"></div>
+      <div class="bs">
+        <button class="primary" id="hold-retry">Retry</button>
+        <button id="hold-skip">Skip — measure at the current position</button>
+      </div>
+      <div class="hint" style="margin:6px 0 0">Skip flags every item of this segment as
+        &ldquo;setup not applied&rdquo;. Stop ends the sequence.</div>
     </div>
     <div class="blk" id="r-blk" style="display:none">
       <div class="h">ACQUA is waiting for you</div>
@@ -390,14 +440,16 @@ function render() {
     sb.innerHTML = '<div class="empty">Empty — add plans from the left</div>';
   } else {
     let prevDb = S.database || null;
+    let prevSetup = null;        // 上一步結束時的擺位;null = 目前的位置
     sb.innerHTML = seq.map((st, i) => {
       const p = byId(st.id) || {};
       const s = p.source || {};
 
-      // 這一步會發生什麼,先講出來:擺位標籤的狀況、必要時換資料庫
+      // 這一步會發生什麼,先講出來:會換到哪些擺位、必要時換資料庫
       const bits = [];
-      const sc = setupBrief(st.id);
-      if (sc) bits.push(sc);
+      const sb2 = switchBrief(p, prevSetup);
+      bits.push(sb2.html);
+      prevSetup = sb2.end;
       if (s.database && s.database !== prevDb) {
         bits.push(`<span class="sw">switch to ${esc(s.database)}</span>`);
       }
@@ -542,12 +594,7 @@ async function openDetail(id) {
   $('#dt-meta').textContent =
     [s.database, s.project, s.measurement_object].filter(Boolean).join(' / ');
   $('#dt-desc').textContent = p.description || '';
-  // 完整的擺位標籤檢查 —— 序列說明行只放得下一句話,細節在這裡。
-  // 查完時使用者可能已經點開別的計畫,所以要比對 detailId 才畫。
-  $('#dt-setup').innerHTML = '';
-  ensureSetupCheck(id).then(r => {
-    if (detailId === id) $('#dt-setup').innerHTML = setupCheckHtml(r);
-  });
+  $('#dt-setup').textContent = '';
   $('#dt-when').textContent =
     `Created ${(p.created || '').replace('T', ' ')}`
     + (p.updated && p.updated !== p.created
@@ -558,13 +605,111 @@ async function openDetail(id) {
   // 清單頁只回摘要,完整的 items 要另外拿
   const r = await (await fetch('/acqua/api/plans/' + encodeURIComponent(id))).json();
   if (!r.ok) { $('#dt-items').innerHTML = '<div>Load failed</div>'; return; }
-  const items = r.plan.items || [];
-  $('#dt-items').innerHTML = items.length
-    ? items.map((x, i) => `<div>${i + 1}. #${x.row_id} ${esc(x.title)}`
-        + (x.path ? `<br><small>　　${esc(x.path)}</small>` : '') + '</div>').join('')
-    : '<div>This plan has no items</div>';
-  $('#dt-title').textContent = `${p.title} (${items.length} items)`;
+  if (detailId !== id) return;
+  dtItems = r.plan.items || [];
+  dtPick = null;
+  renderDetailItems();
+  $('#dt-title').textContent = `${p.title} (${dtItems.length} items)`;
+  loadSetups().then(renderDetailItems);
 }
+
+// ── 切換點編輯 ────────────────────────────────
+// 切換點 = 「從這一筆開始是擺位 Y」,存在 plan 那一筆的 setup 上(MCC 的擺位 id)。
+// 只能放在資料夾的邊界:同一個資料夾的相鄰測項常常是「錄音 → 分析」,
+// 中間換擺位只會讓機構白動。後端也會再擋一次。
+let dtItems = [];
+let dtPick = null;             // 正在挑擺位的那個位置
+let setupList = null;          // MCC 的擺位清單(沒接 MCC 時是 mock-A/B/C)
+let setupErr = '';
+
+async function loadSetups(force) {
+  if (setupList && !force) return setupList;
+  try {
+    const r = await (await fetch('/acqua/api/setups')).json();
+    setupErr = r.ok ? '' : (r.error || 'Could not load the setups');
+    setupList = r.ok ? (r.setups || []) : [];
+  } catch (e) { setupErr = 'Could not load the setups'; setupList = []; }
+  return setupList;
+}
+
+const switchOk = (items, i) =>
+  i === 0 || !items[i].path || items[i].path !== (items[i - 1] || {}).path;
+
+function renderDetailItems() {
+  const n = dtItems.filter(x => x.setup).length;
+  const mock = S.crane_kind === 'mock';
+  $('#dt-setup').innerHTML =
+    `<b>Setup switches: ${n}</b> · hover between two items to add one`
+    + ' (only at a folder boundary)'
+    + (mock ? ' · <span style="color:var(--warn)">no MCC configured — simulated setups</span>' : '')
+    + (setupErr ? ` · <span style="color:var(--fail)">${esc(setupErr)}</span>` : '');
+  if (!dtItems.length) { $('#dt-items').innerHTML = '<div>This plan has no items</div>'; return; }
+  let prev = null;
+  $('#dt-items').innerHTML = dtItems.map((x, i) => {
+    let gap = '';
+    if (x.setup) {
+      const hit = (setupList || []).find(s => s.id === x.setup.id);
+      const known = !setupList || !setupList.length || !!hit;
+      const probs = (hit && hit.problems) || [];
+      gap = `<div class="swrow on">↓ from here: <b>${esc(x.setup.name)}</b>`
+        + (known ? '' : ' <span style="color:var(--fail)">(not on the MCC)</span>')
+        + (probs.length ? ` <span style="color:var(--fail)">⚠ ${esc(probs.join('; '))}</span>` : '')
+        + `<span class="sp"></span><button class="ghost" data-swrm="${i}">✕ Remove</button></div>`;
+      prev = x.setup.name;
+    } else if (dtPick === i) {
+      const opts = (setupList || []).map(s =>
+        `<option value="${esc(s.id)}">${esc(s.name)}${s.group ? ' — ' + esc(s.group) : ''}`
+        + `${(s.problems || []).length ? ' ⚠ ' + esc(s.problems.join('; ')) : ''}</option>`).join('');
+      gap = `<div class="swrow on">↓ from here:
+          <select data-swpick="${i}"><option value="">Choose a setup…</option>${opts}</select>
+          <span class="sp"></span><button class="ghost" data-swcancel="1">Cancel</button></div>`;
+    } else if (switchOk(dtItems, i)) {
+      gap = `<div class="swrow add"><button class="ghost" data-swadd="${i}">＋ switch setup here</button>`
+        + `<small>${i === 0 ? (prev ? '' : 'no switch = stays where the rig already is') : ''}</small></div>`;
+    }
+    return gap + `<div>${i + 1}. #${x.row_id} ${esc(x.title)}`
+      + (x.path ? `<br><small>　　${esc(x.path)}</small>` : '') + '</div>';
+  }).join('');
+}
+
+async function saveSwitches() {
+  const switches = dtItems.map((x, i) => x.setup
+    ? {index: i, setup_id: x.setup.id, setup_name: x.setup.name} : null).filter(Boolean);
+  const r = await post('/acqua/api/plans/' + encodeURIComponent(detailId) + '/switches',
+                       {switches});
+  if (!r.ok) { setupErr = r.error || 'Save failed'; renderDetailItems(); return; }
+  setupErr = '';
+  dtItems = r.plan.items || dtItems;
+  plans = r.plans || plans;
+  renderDetailItems();
+  render();
+}
+
+$('#dt-items').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.swadd !== undefined) {
+    dtPick = +b.dataset.swadd;
+    loadSetups().then(() => {
+      renderDetailItems();
+      const sel = $('#dt-items select[data-swpick]');
+      if (sel) sel.focus();
+    });
+  } else if (b.dataset.swrm !== undefined) {
+    delete dtItems[+b.dataset.swrm].setup;
+    saveSwitches();
+  } else if (b.dataset.swcancel !== undefined) {
+    dtPick = null; renderDetailItems();
+  }
+});
+$('#dt-items').addEventListener('change', (e) => {
+  const sel = e.target.closest('select[data-swpick]');
+  if (!sel || !sel.value) return;
+  const s = (setupList || []).find(x => x.id === sel.value);
+  dtItems[+sel.dataset.swpick].setup = {id: sel.value, name: s ? s.name : sel.value};
+  dtPick = null;
+  saveSwitches();
+});
 $('#dt-close').onclick = () => $('#detov').classList.remove('on');
 $('#dt-add').onclick = () => {
   seq.push(newStep(detailId)); saveSeq(); render();
@@ -717,41 +862,16 @@ $('#btn-addall').onclick = () => {
 };
 $('#btn-clear').onclick  = () => { seq = []; saveSeq(); render(); };
 
-// ── 擺位標籤檢查 ──────────────────────────────
-// 擺位改由 ACQUA 裡每個測項的 Setup 標籤決定(見 acqua/setuptags.py),
-// 計畫本身不再帶擺位。這裡把每一步的標籤狀況查出來,放在序列的說明行 ——
-// 按下執行之前就看得到哪一步有漏標或打錯,不必再多一個確認視窗。
-//
-// 快取到重新載入頁面為止:序列每 2.5 秒重畫一次,不能每次都去查。
-// 在 ACQUA 裡改了標籤之後重新整理頁面就會更新。
-const setupChecks = {};          // planId -> Promise(查詢中或已查完)
-const setupResults = {};         // planId -> 結果;查完才有這個鍵
-
-/** 查一個計畫的標籤狀況,同一個計畫只查一次。查失敗回 null。 */
-function ensureSetupCheck(planId) {
-  if (!setupChecks[planId]) {
-    setupChecks[planId] = post('/acqua/api/setup-check', {plan_id: planId})
-      .catch(() => null)
-      .then(j => { setupResults[planId] = j; return j; });
-  }
-  return setupChecks[planId];
-}
-
-/** 序列說明行裡的一句話。還沒查完先回「checking」,查完會自己重畫。 */
-function setupBrief(planId) {
-  if (!(planId in setupResults)) {
-    ensureSetupCheck(planId).then(render);
-    return 'setup: checking…';
-  }
-  const r = setupResults[planId];
-  if (!r || !r.ok) return '';
-  const bad = (r.unknown || []).reduce((n, u) => n + u.rows.length, 0)
-            + (r.ambiguous || []).length;
-  const has = r.own + r.inherited;
-  if (!has && !bad) return 'setup: no tags';
-  return `setup: ${esc((r.used || []).join(', ') || '—')}`
-    + (r.untagged ? ` · ${r.untagged} untagged` : '')
-    + (bad ? ` · <span class="sw">${bad} problem(s) — see Details</span>` : '');
+// ── 切換點摘要(序列說明行)─────────────────────
+/** 這一步會換到哪些擺位。prev = 上一步結束時的擺位(null = 目前的位置)。
+    回 {html, end}:end 是這一步結束時的擺位,給下一步接著講。 */
+function switchBrief(p, prev) {
+  const sw = p.switches || [];
+  const here = prev ? `stays at ${esc(prev)} (from the previous plan)` : 'stays where the rig is';
+  if (!sw.length) return {html: `setup: ${here}`, end: prev};
+  const names = sw.map(x => `<span class="su">${esc(x.name)}</span>`);
+  const start = sw[0].index === 0 ? '' : `${here}, then `;
+  return {html: `setup: ${start}${names.join(' → ')}`, end: sw[sw.length - 1].name};
 }
 
 /** 加進執行序列。 */
@@ -785,7 +905,38 @@ function paintRun() {
   // 它放的是整個序列的加總,不能被最後一步的數字蓋掉
   if (running) paintSetupWarn(S.setup_not_applied || []);
   paintBlocking(S.blocking_window);
+  paintHold(S.setup_hold);
+  paintCrane();
 }
+
+/** 沒接 MCC 時一直講出來:切換點是假裝的,機構沒動。 */
+function paintCrane() {
+  const mock = S.crane_kind === 'mock';
+  const msg = '⚠ No MCC configured — setup switches are simulated (logged, not sent). '
+            + 'The rig does not move.';
+  for (const id of ['#crane-note', '#r-crane']) {
+    $(id).style.display = mock ? '' : 'none';
+    $(id).textContent = mock ? msg : '';
+  }
+}
+
+/** 換擺位失敗 —— 序列停在這一筆前面,等 Retry / Skip(或 Stop)。 */
+let lastHold = null;
+function paintHold(h) {
+  const box = $('#r-hold');
+  if (!h) { box.style.display = 'none'; lastHold = null; return; }
+  box.style.display = '';
+  $('#hold-t').innerHTML = `<b>${esc(h.setup_name)}</b> before #${h.row_id} ${esc(h.title)}`
+    + `<br><span style="color:var(--fail)">${esc(h.reason)}</span>`;
+  if (h.since !== lastHold) { lastHold = h.since; beep(); }
+}
+async function answerHold(action) {
+  const r = await post('/acqua/api/setup-hold', {action});
+  log(r.ok ? (action === 'retry' ? 'Retrying the setup switch' : 'Skipped — measuring at the current position')
+           : 'Setup answer failed: ' + (r.error || ''));
+}
+$('#hold-retry').onclick = () => answerHold('retry');
+$('#hold-skip').onclick = () => answerHold('skip');
 
 /** 擺位未套用的清單(計畫書防線 ⑤)。沒有疑慮就整塊隱藏。 */
 function paintSetupWarn(warn) {
@@ -875,8 +1026,39 @@ const post = async (url, body) => (await fetch(url, {
 let miniPhase = null;
 window.__miniInfo = () => miniPhase;
 
+// ── 開跑前的擺位檢查 ──────────────────────────
+// 序列用到的每個擺位都叫 MCC 檢查一次(什麼都不動)。有一個不行就不開跑 ——
+// 跑到第三個小時才在第 5 個切換點被擋下來,人早就走了。
+async function preflight() {
+  const btn = $('#btn-run');
+  btn.disabled = true; btn.textContent = 'Checking setups…';
+  let r;
+  try {
+    r = await post('/acqua/api/setup-preflight', {plan_ids: seq.map(st => st.id)});
+  } catch (e) {
+    r = {ok: false, setups: [], error: 'The service did not answer'};
+  } finally {
+    btn.textContent = '▶ Run'; paintSeqButtons();
+  }
+  if (r.ok) return r;
+  $('#pf-list').innerHTML = (r.setups || []).map(x => `
+    <div class="r"><b>${esc(x.name)} <small>${esc(x.id)}</small></b>
+      <small>used by ${esc((x.used_by || []).join(', '))}</small><br>
+      ${x.ok ? '<span class="k">✓ ready</span>' : `<span class="e">✗ ${esc(x.error || 'refused')}</span>`}
+    </div>`).join('') || `<div class="r"><span class="e">${esc(r.error || 'Check failed')}</span></div>`;
+  $('#pfov').classList.add('on');
+  return null;
+}
+$('#pf-close').onclick = () => $('#pfov').classList.remove('on');
+$('#pf-again').onclick = async () => {
+  $('#pfov').classList.remove('on');
+  runSeq();
+};
+
 async function runSeq() {
   if (running || !seq.length) return;
+  const pf = await preflight();
+  if (!pf) return;
   running = true; abort = false; curStep = -1;
   madeDocs = [];
   stepResults = [];
@@ -887,6 +1069,11 @@ async function runSeq() {
 
   const seqName = $('#seq-name').value.trim();
   const t0 = Date.now();
+  const used = pf.setups || [];
+  log(used.length
+    ? `Setups checked on the ${pf.kind === 'mock' ? 'simulated rig' : 'MCC'}: `
+      + used.map(x => x.name).join(', ') + ' — all ready'
+    : 'No setup switches in this sequence — the rig stays where it is');
 
   try {
     for (let i = 0; i < seq.length; i++) {
@@ -957,8 +1144,13 @@ async function runSeq() {
       //    這個字串會變成每筆結果在 ACQUA 裡的 Description。
       const comment = st.run_name.trim()
         || [seqName, p.title].filter(Boolean).join(' · ');
+      (prep.switch_notes || []).forEach(n => log('   ! ' + n));
+      const switches = prep.switches || [];
+      if (switches.length) {
+        log('   Setup switches: ' + switches.map(x => x.setup_name).join(' → '));
+      }
       const j = await post('/acqua/api/run',
-                           {row_ids, ctx: prep.ctx, comment});
+                           {row_ids, ctx: prep.ctx, comment, switches});
       if (!j.ok) { log('Submit failed: ' + (j.error || '')); break; }
       log(`   Submitted ${row_ids.length} items · name "${comment || '(unnamed)'}"`);
 

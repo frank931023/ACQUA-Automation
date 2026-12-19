@@ -157,7 +157,8 @@ class MockBackend(AcquaBackend):
 
     def resolve_items(self, items, expect_fingerprint=None, same_ctx=False):
         """模擬模式:照原樣回傳,不做對應。"""
-        out = [dict(x, matched_by="mock", confident=True) for x in (items or [])]
+        out = [dict(x, matched_by="mock", confident=True, src=i)
+               for i, x in enumerate(items or [])]
         return {"resolved": out, "missing": [], "ambiguous": [], "conflicts": [],
                 "needs_review": 0, "tree_changed": False,
                 "fingerprint_now": "", "fingerprint_expected": expect_fingerprint,
@@ -208,6 +209,9 @@ class MockBackend(AcquaBackend):
 
             # 擺位鉤子在模擬模式也要跑 —— 不然整條擺位流程只能上真機才驗得到
             self.run_before_item(smd)
+            if self.state.cancel_requested:         # 等換擺位的時候按了 Stop
+                self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
+                break
 
             # 模擬量測期間的進度回報
             duration = self._rng.uniform(*_MOCK_SECONDS_PER_SMD)

@@ -205,10 +205,9 @@ check("序列頁沒有每個計畫配擺位的編輯", 'id="setupov"' not in pl2
       and 'id="nosetupov"' not in pl2)
 check("序列頁會標出要切換資料庫", "switch to ${esc(s.database)}" in pl2)
 # 那段是寫死的 5 秒假動作,從來沒移動過任何東西 —— 真的移動在
-# 每一筆送出前的 before_item 鉤子(看 Setup 標籤)。
+# 每一筆送出前的 before_item 鉤子(看 Plan 的切換點)。
 check("步驟之間沒有假的移動階段", "movingToSetup(" not in pl2)
-check("序列每一步看得到標籤檢查", "setupBrief(st.id)" in pl2
-      and "/acqua/api/setup-check" in pl2)
+check("序列每一步看得到會換到哪些擺位", "switchBrief(p, prevSetup)" in pl2)
 check("序列存在瀏覽器,重整不會不見", "acqua.sequence" in pl2)
 check("對應不到會問過使用者才繼續", "item(s) unmatched" in pl2)
 

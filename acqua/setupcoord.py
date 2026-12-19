@@ -1,169 +1,139 @@
 # -*- coding: utf-8 -*-
-"""擺位協調 —— 每一筆測項送出前,需要的話把機構移到它的擺位。
+"""擺位協調 —— Plan 裡的切換點 -> 叫 MCC 換擺位。
 
-    setuptags.py   標籤怎麼讀、怎麼繼承(純資料,不碰機構)
-    setupcoord.py  這裡:拿那份結果去動機構、記下沒套用到的
-    roomsetups.py  擺位存檔
-    crane.py       機構橋接
+擺位從哪來
+──────────
+**只看 Plan。** 在 Plan 詳細頁,於某一筆 SMD 前面放一個切換點
+「從這筆開始是擺位 Y」(存在 plans/<id>.json 那一筆的 `setup` 欄位)。
+ACQUA 裡的標籤一律不讀 —— ACQUA 完全不知道擺位這回事。
 
-跟任何資料庫、專案、測項都無關 —— 專案由 ctx 決定,擺位由名稱決定,
-所以同一份程式碼套用到每一個 ACQUA 資料庫。
+    第一筆前面沒放      -> 不動,沿用目前(或上一個 Plan 結束時)的擺位
+    切換點              -> 送 setup_id 給 MCC,輪詢到 done 才送這一筆
+    MCC 拒絕 / 失敗     -> 序列暫停在這一筆前面,畫面顯示原因:
+                             Retry  再送一次
+                             Skip   不換了,這一段在目前位置量(每一筆都記成「擺位未套用」)
+                             Stop   序列中止
+
+**這邊不碰任何位置。** 會不會撞、有沒有歸位、到底在哪,都是 MCC 的事。
 
 一批的生命週期
 ──────────────
-    prepare(ctx, row_ids, smds)   讀標籤、清掉上一輪的警告、需要時重排
-    before_item(smd)              每一筆送出前呼叫,**絕不丟例外**
-    note_not_applied(...)         沒套用到 -> 記一筆(也給 ACQUA 掛鉤用)
+    begin(switches)        /api/run 呼叫:{row_id: {id, name}},清掉上一輪的警告
+    before_item(smd)       每一筆送出前(工作執行緒)。**絕不丟例外**
+    answer(action)         網頁按了 Retry / Skip(Flask 執行緒)
+    preflight(setups)      開跑前:每個用到的擺位都問一次 MCC
 
-為什麼沒套用到要記下來(計畫書防線 ⑤)
-──────────────────────────────────────
-擺位有問題時選擇「繼續量」而不是停下來 —— 一個字打錯不該讓整晚的批次
-跑不起來。代價是那幾筆可能在錯的位置量到。無人值守時沒有人看得到執行
-中的訊息,所以警告必須活到跑完的摘要、CSV 與報告旁的警告清單。
+為什麼 Skip 之後每一筆都要記(計畫書防線 ⑤)
+──────────────────────────────────────────
+無人值守時沒有人看得到執行中的訊息。那一段的數據是在「不是指定的擺位」量的,
+警告必須活到跑完的摘要、CSV 與報告旁的警告清單。
 唯一的那份放在 state.setup_not_applied,這裡不另存。
 """
 from __future__ import annotations
 
+import threading
 import time
 
-from . import setuptags
-from .context import parse_ctx
-from .crane import AXES
-
-#: 判斷「已經在這個擺位上」的容差。線性軸 1 公分、旋轉軸 1 度 ——
-#: 機構回報的位置本來就有誤差,要求完全相等的話每一筆都會重跑一次移動。
-POSITION_TOLERANCE = {"m": 0.01, "deg": 1.0}
+RETRY, SKIP = "retry", "skip"
 
 
-def match_position(now, setups) -> tuple:
-    """機構目前的位置對上哪個擺位。
+def switch_allowed(items, index) -> bool:
+    """切換點能不能放在第 index 筆前面。
 
-    now     {axis_id: 位置}
-    setups  RoomSetups.list() 的結果
-
-    回 (命中的擺位或 None, 每個擺位的比對 [{id, name, worst_diff, match}])。
-    比對清單照差距排序,方便告訴人「最接近的是哪個」。
-    擺位裡有、這台機構沒有的軸不列入比對。
+    同一個資料夾(path 相同)的相鄰測項常常是「錄音 -> 分析」,
+    中間換擺位只會讓機構白動 —— 所以只能放在資料夾的邊界上。
+    沒有 path 的舊計畫無從判斷,一律允許。
     """
-    matched, scored = None, []
-    for s in setups:
-        worst, ok = 0.0, True
-        for axis_id, target in (s.get("axes") or {}).items():
-            ax = AXES.get(axis_id)
-            if ax is None or axis_id not in now:
-                continue
-            diff = abs(float(now[axis_id]) - float(target))
-            worst = max(worst, diff)
-            ok = ok and diff <= POSITION_TOLERANCE.get(ax.unit, 0.01)
-        scored.append({"id": s.get("id"), "name": s.get("name"),
-                       "worst_diff": round(worst, 4), "match": ok})
-        if ok and matched is None:
-            matched = s
-    scored.sort(key=lambda x: x["worst_diff"])
-    return matched, scored
+    if index <= 0:
+        return True
+    if index >= len(items):
+        return False
+    here = (items[index] or {}).get("path") or ""
+    before = (items[index - 1] or {}).get("path") or ""
+    return not here or here != before
 
 
-def group_keys(smds, row_ids) -> dict:
-    """每個測項屬於哪個群組,{row_id: 群組鍵}。重排時用來**不拆散群組**。
+def switches_for_run(items, resolved) -> tuple:
+    """Plan 的切換點 -> 這一輪的 row_id。回 ({row_id: {id, name}}, 警告清單)。
 
-    群組裡常常是「錄音 -> 分析」,拆開分析就找不到錄音。用已載入的
-    測項清單算:同一個群組的測項 `path` 相同。查不到的自成一組。
+    resolved 是 resolve_items 的結果,每一筆帶 `src`(在 plan items 裡的位置)。
+
+    掛著切換點的那一筆對不上時(別的資料庫沒有這一筆),切換點**往下移到
+    下一筆對得上的** —— 丟掉的話,後面整段會在錯的位置量。
     """
-    by_id = {int(s["row_id"]): s for s in (smds or [])}
-    return {int(r): (by_id.get(int(r)) or {}).get("path") or ("__loose__%d" % int(r))
-            for r in row_ids}
+    by_src = {}
+    for r in resolved or []:
+        if r.get("src") is not None:
+            by_src.setdefault(int(r["src"]), int(r["row_id"]))
+    out, notes, pending = {}, [], None
+    for i, it in enumerate(items or []):
+        sw = (it or {}).get("setup")
+        if sw and sw.get("id"):
+            if pending:
+                notes.append("切換點「%s」所在的測項都對不上,被下一個切換點「%s」取代"
+                             % (pending[1]["name"], sw.get("name") or sw["id"]))
+            pending = (i, {"id": str(sw["id"]), "name": str(sw.get("name") or sw["id"])})
+        if pending and i in by_src:
+            if pending[0] != i:
+                notes.append("第 %d 筆對不上,切換點「%s」移到第 %d 筆"
+                             % (pending[0] + 1, pending[1]["name"], i + 1))
+            out[by_src[i]] = pending[1]
+            pending = None
+    if pending:
+        notes.append("切換點「%s」後面沒有任何對得上的測項,不會執行" % pending[1]["name"])
+    return out, notes
 
 
 class SetupCoordinator:
-    """把 Setup 標籤變成機構動作。
-
-    state     SharedState —— 寫 log 與 setup_not_applied
-    setups    RoomSetups
-    query     raw_query(server, database, sql) —— 讀測項樹用
-    bridge    CraneBridge;None 表示沒有機構(啟動後才接上)
+    """state    SharedState —— 寫 log、setup_not_applied、setup_hold
+    bridge   CraneBridge;None 表示還沒接上(啟動後才接)
     """
 
-    def __init__(self, state, setups, query, *, bridge=None,
-                 move_timeout=900.0, poll_seconds=1.0):
+    def __init__(self, state, *, bridge=None, move_timeout=900.0, poll_seconds=1.0):
         self.state = state
-        self.setups = setups
-        self.query = query
         self.bridge = bridge
         self.move_timeout = float(move_timeout)
         self.poll_seconds = float(poll_seconds)
-        self._by_row = {}           # 這一批 {row_id: 擺位名稱}
-        self._ambiguous = {}        # 這一批判斷不出來的 {row_id: resolve 結果}
-
-    # ── 讀 ─────────────────────────────────────────
-    def resolve(self, ctx) -> dict:
-        """ctx 指的那個專案,每一筆測項的擺位(含資料夾繼承)。
-
-        吃 ctx 而不是「目前開著的專案」—— 序列裡的計畫可能屬於別的
-        資料庫,開跑前就要能檢查。純 SQL,不碰 COM。
-
-        **不丟例外。** 讀不到就回 {}:照原順序跑、不移動機構。
-        擺位是加分項,不能讓量測因為它跑不起來。
-        """
-        server, database, pid = parse_ctx(ctx)
-        if not (server and database and pid is not None):
-            return {}
-        try:
-            return setuptags.resolve(
-                setuptags.load_tree(server, database, pid, self.query))
-        except Exception as exc:                            # noqa: BLE001
-            self.state.log("讀擺位標籤失敗(照原順序執行,不移動機構):%s"
-                           % str(exc)[:80], "warn")
-            return {}
-
-    def check(self, ctx, row_ids) -> dict:
-        """開跑前的標籤檢查,見 setuptags.check()。"""
-        return setuptags.check(row_ids, self.resolve(ctx), self.setups.names())
-
-    def current(self):
-        """機構現在停在哪個擺位的名稱。判不出來回 None。"""
-        if self.bridge is None:
-            return None
-        axes = self.bridge.snapshot().get("axes") or {}
-        hit, _ = match_position({k: v["value"] for k, v in axes.items()},
-                                self.setups.list())
-        return (hit or {}).get("name")
+        self._switch = {}           # 這一批 {row_id: {id, name}}
+        self._skipping = None       # Skip 之後,這一段要的擺位名稱
+        self._answer = None
+        self._answered = threading.Event()
 
     # ── 一批的生命週期 ──────────────────────────────
-    def prepare(self, ctx, row_ids, smds, regroup=True) -> list:
-        """開跑前呼叫一次。回實際要跑的順序(可能為了少移動而重排)。
+    def begin(self, switches):
+        """開跑前呼叫一次。switches = {row_id: {id, name}}。"""
+        self._switch = {int(k): v for k, v in (switches or {}).items()}
+        self._skipping = None
+        self.state.set(setup_not_applied=[], setup_hold=None)  # 上一輪的不能跟到這一輪
+        if self._switch:
+            self.state.log("擺位:這一批有 %d 個切換點(%s)" % (
+                len(self._switch),
+                "、".join(v["name"] for v in self._switch.values())))
 
-        重排以群組為單位、只在真的比較少切換時才採用,見
-        setuptags.reorder_if_better()。
-        """
-        resolved = self.resolve(ctx)
-        self._by_row = setuptags.by_row(resolved)
-        self._ambiguous = {rid: v for rid, v in resolved.items()
-                           if v["source"] == setuptags.AMBIGUOUS}
-        self.state.set(setup_not_applied=[])    # 上一輪的警告不能跟到這一輪
-
-        names = self.setups.names()
-        report = setuptags.check(row_ids, resolved, names)
-        if report["total"] == report["untagged"]:
-            return list(row_ids)                # 這批跟擺位無關
-
-        if regroup:
-            row_ids, plan, was = setuptags.reorder_if_better(
-                row_ids, self._by_row, group_keys(smds, row_ids), names)
-            if plan["switches"] < was:
-                self.state.log("擺位:重排順序,切換次數 %d -> %d"
-                               % (was, plan["switches"]))
-        else:
-            plan = setuptags.plan_for(row_ids, self._by_row, names)
-        self._log_report(report, plan)
-        return list(row_ids)
-
-    def before_item(self, smd):
-        """每一筆送出前呼叫。**絕不丟例外** —— 有問題記一筆,照常量。"""
+    def before_item(self, smd, idle=None):
+        """每一筆送出前呼叫。**絕不丟例外**。"""
+        rid, title = int(smd.get("row_id", 0) or 0), smd.get("title", "")
         try:
-            self._before_item(int(smd.get("row_id", 0)), smd.get("title", ""))
+            sw = self._switch.get(rid)
+            if sw:
+                self._skipping = None
+                self._apply(sw, rid, title, idle)
+            elif self._skipping:
+                self.note_not_applied(rid, title, self._skipping,
+                                      "上一個切換點選了 Skip,在目前位置量")
         except Exception as exc:                            # noqa: BLE001
-            self.note_not_applied(smd.get("row_id", -1), smd.get("title", ""),
-                                  "?", "擺位處理出錯:%s" % str(exc)[:80])
+            self.note_not_applied(rid, title, (self._switch.get(rid) or {}).get("name", "?"),
+                                  "擺位處理出錯:%s" % str(exc)[:80])
+
+    def answer(self, action) -> bool:
+        """網頁對「換擺位失敗」的回覆。沒有在等就回 False。"""
+        if action not in (RETRY, SKIP):
+            raise ValueError("action must be retry or skip")
+        if not self.state.snapshot().get("setup_hold"):
+            return False
+        self._answer = action
+        self._answered.set()
+        return True
 
     def note_not_applied(self, row_id, title, wanted, reason):
         """記下「這一筆沒套用到指定擺位」(防線 ⑤)。"""
@@ -171,45 +141,69 @@ class SetupCoordinator:
         rows.append({"row_id": row_id, "title": title,
                      "wanted": wanted, "reason": reason})
         self.state.set(setup_not_applied=rows)
-        self.state.log(f"    ⚠️ 擺位未套用:「{wanted}」—— {reason}(照常執行)",
-                       "warn")
+        self.state.log(f"    ⚠️ 擺位未套用:「{wanted}」—— {reason}", "warn")
         return len(rows)
 
+    # ── 開跑前 ──────────────────────────────────────
+    def preflight(self, setups) -> list:
+        """setups = [{id, name, used_by: [...]}]。每個都問 MCC 一次,回加上 ok / error 的清單。"""
+        out = []
+        for s in setups:
+            if self.bridge is None:
+                ok, err = False, "Crane bridge is not initialised"
+            else:
+                ok, err = self.bridge.check(s["id"])
+            out.append(dict(s, ok=bool(ok), error=err))
+        return out
+
     # ── 內部 ───────────────────────────────────────
-    def _before_item(self, rid, title):
-        amb = self._ambiguous.get(rid)
-        if amb:
-            # 不猜,但要留紀錄 —— 不記的話它看起來就跟「沒標」一樣
-            self.note_not_applied(
-                rid, title, "、".join(amb.get("choices") or []),
-                "資料夾「%s」裡標了不只一種擺位,請在這一筆自己標"
-                % amb.get("folder"))
-            return
+    def _cancelled(self):
+        return bool(self.state.snapshot().get("cancel_requested"))
 
-        wanted = self._by_row.get(rid)
-        if not wanted:
-            return                              # 一路都沒標 -> 沿用當下
-        problem = self._move_to(wanted)
-        if problem:
-            self.note_not_applied(rid, title, wanted, problem)
+    def _apply(self, sw, rid, title, idle):
+        while True:
+            problem = self._move(sw, idle)
+            if problem is None:
+                return
+            if self._cancelled():
+                return                       # 這一筆不會送了,不用記
+            action = self._hold(sw, rid, title, problem, idle)
+            if action == RETRY:
+                self.state.log(f"    ↻ 再試一次換到擺位「{sw['name']}」")
+                continue
+            if action == SKIP:
+                self._skipping = sw["name"]
+                self.note_not_applied(rid, title, sw["name"],
+                                      "換擺位失敗,選了 Skip 在目前位置量:%s" % problem)
+            return                           # Skip,或在等的時候按了 Stop
 
-    def _move_to(self, name):
-        """把機構移到名為 name 的擺位。成功回 None,否則回原因。"""
+    def _hold(self, sw, rid, title, problem, idle):
+        """暫停在這一筆前面,等網頁按 Retry / Skip(或 Stop)。"""
+        self._answer = None
+        self._answered.clear()
+        self.state.set(setup_hold={"setup_id": sw["id"], "setup_name": sw["name"],
+                                   "row_id": rid, "title": title,
+                                   "reason": problem, "since": time.time()})
+        self.state.log(f"⏸ 換擺位「{sw['name']}」失敗,序列暫停:{problem}", "warn")
+        try:
+            while not self._answered.wait(0.2):
+                if self._cancelled():
+                    return None
+                if idle:
+                    idle()
+            return self._answer
+        finally:
+            self.state.set(setup_hold=None)
+
+    def _move(self, sw, idle):
+        """換到 sw。成功回 None,否則回原因。"""
         if self.bridge is None:
             return "沒有機構橋接"
-        target = self.setups.find(name)
-        if target is None:
-            return "找不到這個擺位"
-        if self.current() == name:
-            return None                         # 已經在位置上,不白跑
-
-        self.state.log(f"    移動到擺位「{name}」…")
-        moves = [(k, v) for k, v in (target.get("axes") or {}).items()
-                 if k in AXES]
+        self.state.log(f"    換擺位「{sw['name']}」…")
         try:
-            self.bridge.submit(moves, label=name)
+            self.bridge.submit(sw["id"], label=sw["name"])
         except Exception as exc:                            # noqa: BLE001
-            return str(exc)[:80]
+            return str(exc)[:200]
 
         # 機構沒有中止指令,只能等 —— 但不能無限等。
         # ⚠️ 「還在動」一定要問 bridge.busy()。作業跑完不會被清掉,
@@ -217,32 +211,18 @@ class SetupCoordinator:
         #    2026-11-16 真機踩到:51 秒就到位,卻白等 900 秒再報逾時。
         deadline = time.time() + self.move_timeout
         while self.bridge.busy():
+            if self._cancelled():
+                return "序列中止(MCC 那邊的作業不會被中止,會自己走完)"
             if time.time() > deadline:
-                return "移動逾時"
+                return "等了 %d 秒還沒完成" % int(self.move_timeout)
+            if idle:
+                idle()
             time.sleep(self.poll_seconds)
 
-        # 走完了不代表走好了 —— 出錯跟被中止分開記,才查得到真正原因
-        job = self.bridge.snapshot().get("job") or {}
+        job = self.bridge.job() or {}
         if job.get("state") == "error":
-            return "移動失敗:%s" % str(job.get("error") or "")[:60]
+            return "MCC 回報失敗:%s" % str(job.get("error") or "")[:200]
         if job.get("state") == "aborted":
-            return "移動被中止"
-        if self.current() != name:
-            return "移動完成但位置對不上"
-        self.state.log(f"    已就位:「{name}」")
+            return "MCC 那邊中止了作業:%s" % str(job.get("error") or "")[:200]
+        self.state.log(f"    已就位:「{sw['name']}」")
         return None
-
-    def _log_report(self, report, plan):
-        log = self.state.log
-        log("擺位:%d 筆自己標 ・ %d 筆從資料夾繼承 ・ %d 筆沒有 ・ "
-            "會切換 %d 次 ・ 用到 %s"
-            % (report["own"], report["inherited"], report["untagged"],
-               plan["switches"], "、".join(plan["used"]) or "(無)"))
-        for u in report["unknown"]:
-            hint = ("—— 是不是「%s」?" % u["suggestion"]) if u["suggestion"] else ""
-            log("⚠️ 擺位「%s」找不到對應(%d 筆照常執行,不移動機構)%s"
-                % (u["name"], len(u["rows"]), hint), "warn")
-        if report["ambiguous"]:
-            log("⚠️ %d 筆判斷不出擺位:所在資料夾裡標了不只一種,"
-                "請在那幾筆自己標(照常執行,不移動機構)"
-                % len(report["ambiguous"]), "warn")

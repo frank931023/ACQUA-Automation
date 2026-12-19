@@ -61,6 +61,10 @@ UNSCOPED = frozenset({
     # 這一批有哪幾筆沒套用到指定擺位 —— 屬於「這一輪執行」,
     # 跟專案無關(換專案時 run 本來就結束了)。
     "setup_not_applied",
+    # 換擺位失敗正在等人回覆 —— 同樣屬於「這一輪執行」
+    "setup_hold",
+    # 機構橋接的種類,啟動時決定,跟專案無關
+    "crane_kind",
     # 來自 config.json,不是從資料庫算的
     "wizard_scopes",
     # 純衍生 / 傳輸用

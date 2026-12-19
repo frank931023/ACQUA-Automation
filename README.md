@@ -30,39 +30,41 @@ cd "ACQUA Automation"
 
 > 用 `.venv` 裡的 Python。HEAD 那份 `Python39` 沒有 flask。
 
-五個頁面:
+三個頁面:
 
 | 網址 | 做什麼 |
 |---|---|
 | `/` | 入口 |
 | `/acqua/` | 連線、開專案、勾測項、跑、出報告 |
-| `/acqua/plans` | 把多個計畫接成序列連續跑 |
-| `/soundproofroom` | 測試室 3D:設計擺位並存檔(不會動到機構) |
-| `/setups` | 擺位清單。點進去可以逐軸改數字 |
+| `/acqua/plans` | 計畫:設定擺位切換點;把多個計畫接成序列連續跑 |
+
+擺位(setup)只在 MCC 建立與管理,這裡只挑 MCC 上已有的擺位 ID。
 
 ---
 
-## 三種用法
+## 兩種用法
 
 **① 單次執行**(`/acqua/`)
 連線 → 開專案 → 選 DUT → 載入測項 → 勾 → 命名 → 執行。
 
 **② 執行序列**(`/acqua/plans`)
 把勾好的一批存成「計畫」,再把多個計畫排成序列連續跑。**計畫可以來自不同
-資料庫**——執行時會自動切過去。每一步的說明行會先講出這一步的擺位標籤狀況:
+資料庫**——執行時會自動切過去。
+
+在計畫的詳細頁可以加**擺位切換點**:「從這一筆開始用擺位 Y」。序列的說明行
+會列出每一步的切換點:
 
 ```
 ① 專案 A / 某資料夾 ・ 226 項
-   ↓ setup: near-field · 2 problem(s) ・ switch to 另一個資料庫
+   setup: stays where the rig is, then RR 2.3m → RR 3.5m
 ② 專案 B / DUT_A ・ 40 項
+   setup: stays at RR 3.5m (from the previous plan)
 ```
 
 每一步可以各自指定 run 名稱、DUT、Word 檔名與位置。
 
-**③ 直接在 ACQUA 裡跑**
-照平常在 ACQUA 按執行。專案的 `before_each_measurement.py` 貼上
-`acqua_scripts/HOOK_setup_bridge.py` 之後,每一筆量測前掛鉤會讀 `Setup` 標籤、
-請本服務移動機構、等到位再放行。服務要開著,但網頁可以不開。
+> 舊版的「ACQUA 裡的 `Setup` 標籤」與 ACQUA 掛鉤(`HOOK_setup_bridge.py`)已拿掉,
+> 擺位只看計畫上的切換點。
 
 ---
 
@@ -125,10 +127,8 @@ acqua/
   condeval.py          ConditionalExecution 的求值
   wizard.py            從條件式反推精靈選項
   testplans.py         計畫的本地儲存(plans/*.json)
-  crane.py             ⭐ 機構橋接:擺位 → 韌體數值;mock 本機模擬 / http 整組交給 MCC
-  roomsetups.py        擺位的本地儲存(setups/*.json)
-  setuptags.py         ⭐ Setup 標籤:讀取、資料夾繼承、開跑前檢查、照擺位分組(純資料)
-  setupcoord.py        ⭐ 擺位協調:標籤 -> 機構動作、等到位、沒套用到的記下來
+  crane.py             ⭐ 機構橋接:只送擺位 ID 給 MCC;沒設 MCC 時假裝送出(mock)
+  setupcoord.py        ⭐ 擺位協調:切換點 -> MCC 作業、等到位、失敗時暫停(Retry/Skip/Stop)
   labcore.py           ⭐ labCORE 麥克風供電:ACQUA 不管這塊,只能我們管
   prefs.py             每個資料庫上次用什麼(prefs.json)
   runlog.py            執行紀錄(runs/current.json)
@@ -143,18 +143,11 @@ templates/
   index.html           測項選擇
   plans.html           執行序列
   home.html            入口
-  soundproofroom.html  3D 頁(免 build 模式)
-  setups.html          擺位清單
-  setup_detail.html    單一擺位:逐軸編輯
 tools/
   check_context.py     上下文一致性檢查
   check_ui.py          前端與路由的機械化盤點
   test_nonblocking.py  ⭐ 量測進行中 UI 還能不能用(會真的跑一次量測)
-  test_setupflow.py    ⭐ 擺位流程的端對端:真的協調器 + 模擬後端,只把機構換成假的
-  test_hook_bridge.py  ⭐ ACQUA 掛鉤的外部半邊(把 Tags 換成假的跑真掛鉤)
-  test_mcc_jobs.py     ⭐ 換擺位交給 MCC 的整條路(真的 HttpCrane + 假 MCC)
   fake_mcc.py          照 docs/MCC_MOTION_API.md 回應的假 MCC,可以單獨跑
-  setup_inventory.py   任一專案 / 計畫的 Setup 標籤盤點與轉折點建議(只讀)
   export_acqua_scripts.py  把資料庫裡的 ACQUA Python 腳本解出來(只讀)
   test_resolve.py      跨庫測項對應
   test_selfheal.py     專案樹變動後的自我校正
@@ -162,13 +155,13 @@ tools/
   dump_typelib.py      倒出 COM 型別庫
   preflight.py         啟動前自檢
   survey.py            跨資料庫的假設盤點
+tests/                 pytest 單元測試(不用 ACQUA、不用 MCC)
+  test_crane.py        HttpCrane 對假 MCC、MockCrane
+  test_setupcoord.py   切換點存取、資料夾交界、Retry/Skip/Stop、預檢
 acqua_scripts/
-  HOOK_setup_bridge.py ⭐ 貼進 ACQUA 的掛鉤:讀 Setup 標籤 -> 請服務移動 -> 等到位
-  HOOK_diagnose_smd.py 只印不做事的診斷掛鉤(看 ACQUA 腳本環境裡拿得到什麼)
-  SETUP_AUTOMATION_PLAN.md  擺位自動化的計畫書與進度
+  SETUP_AUTOMATION_PLAN.md  擺位自動化的計畫書與進度(前半是舊的標籤版本,看最後的變更紀錄)
   其他 *.py            從資料庫匯出、加了說明的 ACQUA 腳本範例(見該資料夾 README)
-soundproofroom/       3D 隔音室:設計擺位(src/spec.json = 房間與設備尺寸)
-docs/MCC_MOTION_API.md  給 MCC 實作的移動作業 API(擺位名稱 + 目標)
+docs/MCC_MOTION_API.md  給 MCC 實作的移動作業 API(只送 setup_id)
 docs/diagrams/        系統圖(.mmd 原始檔 + 產生的 .svg)
 SYSTEM_OVERVIEW.md    三個專案(本專案 / MCC / Pi)怎麼配合、已知問題
 ```
@@ -187,39 +180,36 @@ SQL 不同:`raw_query()` 自己確保呼叫端執行緒有 COM(ADO 也是 COM),
 
 ---
 
-### 這裡只設計擺位,不做即時操作
+### 擺位:這裡只送 ID,其他都是 MCC 的事
 
-3D 頁只用來**設計擺位並存檔**,拉桿與拖曳只改畫面,不會碰到機構。
-看實機位置、手動推機構屬於天車控制中心(MCC),不在本專案
-(2026-11-24 拿掉了原本的「即時模式」與「套用到實機」按鈕)。
+擺位在 MCC 建立。這裡**不碰任何位置**:沒有座標、沒有韌體數值、不管歸位與避撞。
+換擺位時只送 `{"setup_id": "..."}`,MCC 決定怎麼走,做不了就回錯誤、不動。
+API 見 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md)。
 
-機構只在**測試執行時**被驅動:依測項的 `Setup` 標籤,由 `SetupCoordinator`
-(或 ACQUA 掛鉤經 `/api/room/apply`)把存好的擺位送過去。一次動一根軸、
-依序走完 —— 機構的行程互相重疊,同時動撞到了也看不出是誰撞的。韌體
-**沒有中止指令**,已經送出去的那一段一定會走完。
+**切換點存在計畫的測項上**(`items[i].setup = {id, name}`),意思是「從這一筆開始用這個擺位」:
 
-細節見 `acqua/crane.py` 的檔頭與 [SYSTEM_OVERVIEW.md](SYSTEM_OVERVIEW.md)。
+- 只能放在資料夾(path)的交界 —— 同一個資料夾裡常是「錄音 → 分析」,不能切一半。
+- 不會自動重排測項順序。
+- 序列第一步沒有切換點時,就在目前位置量(或上一步結束時的位置)。
+- 有切換點的那一筆在 ACQUA 專案裡對不上時,切換點往下移到下一筆對得上的測項。
+- 重新存計畫時,切換點會照 (row_id, 標題) 帶到新的測項清單。
 
-### 擺位對不上時,不擋,但警告要活到最後
+**按下 Run 之後、真的開始之前**,序列裡每個用到的擺位都會問一次 MCC
+`POST /api/motion/check`。有任何一個不過就不讓跑,畫面列出原因。
 
-擺位**只由 ACQUA 裡每個測項的 `Setup` 標籤決定**(「编辑标签」那個欄位)。
-網頁上的計畫不再帶擺位 —— 兩個來源會打架,而且原本計畫上那段移動是假的。
+**跑到一半換擺位失敗**(被拒、error、逾時)時,序列暫停,讓人選:
 
-ACQUA 不能對資料夾加標籤,所以沒標的測項會**看同一個資料夾裡其他測項**:
-只有一種擺位就跟著用;有兩種以上就不猜、記一筆;都沒有就再往上一層。
-實際效果是每個資料夾標一筆就夠。規則細節見 `acqua/setuptags.py` 檔頭。
+| 按鈕 | 做什麼 |
+|---|---|
+| Retry | 再送一次 |
+| Skip | 不換了,這一段在目前位置量,每一筆記成「擺位未套用」 |
+| Stop | 中止整個序列 |
 
-**開跑前會先檢查**(單批頁在「為這一批命名」視窗裡,序列頁在每一步的說明行):
-幾筆有擺位、幾筆沒有、哪些名稱打錯(附最接近的建議)、哪些判斷不出來。
-只警告,不擋。
+沒設 `ACQUA_SETUP_CONTROLLER` 時用 mock:不發 HTTP,log 印出本來會送的內容,假裝 3 秒走完。
 
-開跑時照擺位重排順序以少移動幾次 —— 但**不拆散 MMD 群組**,裡面常常是
-「錄音 → 分析」,拆開分析會找不到結果。而且重排只在**真的比較少切換**的
-時候才採用:約 6% 的群組本身混了兩個擺位,硬排反而會多切幾次。
+### 擺位沒套用到時,警告要活到最後
 
-名稱找不到對應的擺位時,規則是**不移動機構、記一筆、繼續測**。
-這是刻意的 —— 打錯一個字不該讓一整晚的批次停擺。但代價是那幾筆會在
-當下的位置量到,數據可能是錯的,所以警告必須活到最後:
+選了 Skip 的那幾筆是在當下位置量的,數據可能是錯的,所以警告必須活到最後:
 
 | 在哪裡看得到 | 形式 |
 |---|---|
@@ -234,18 +224,6 @@ ACQUA 不能對資料夾加標籤,所以沒標的測項會**看同一個資料�
 
 理由很直接:無人值守時沒有人看得到執行當下那一行。
 **一個沒人看到的警告等於沒有警告。**
-
-規則與實作進度見 `acqua_scripts/SETUP_AUTOMATION_PLAN.md`。程式分兩層:
-`acqua/setuptags.py` 只管標籤(讀、繼承、檢查,純資料、好測),
-`acqua/setupcoord.py` 拿結果去動機構。`app.py` 只負責接線。
-
-盤點任一專案的標籤狀況(跟執行時同一套規則):
-
-```bash
-.venv\Scripts\python.exe tools\setup_inventory.py --project "專案標題" [--db 資料庫] [--suggest]
-.venv\Scripts\python.exe tools\setup_inventory.py --project-id 6 --db 資料庫   # 有同名專案時
-.venv\Scripts\python.exe tools\setup_inventory.py --plan <計畫 id>
-```
 
 ---
 
@@ -294,8 +272,8 @@ ACQUA 不能對資料夾加標籤,所以沒標的測項會**看同一個資料�
 | Standards 群組不能執行 | ACQUA 回「This is a standard. It cannot be modified」。要先在 ACQUA 裡複製成實際專案 |
 | `UserReaction` 無效 | pywin32 的 ByRef 出參送不回 ACQUA,所以 REDO/CANCEL 那條路是死的 |
 | 中斷後不能續跑 | `runs/current.json` 有記錄,但續跑邏輯還沒做 |
-| 機構預設是 mock | `.env` 沒設 `ACQUA_SETUP_CONTROLLER` 時位置是模擬的(`crane.py`)。設了就走 `HttpCrane` 打天車控制中心,但還沒接過真的 Raspberry Pi |
-| 從 ACQUA 直接跑沒有資料夾繼承 | 掛鉤只看得到自己的標籤;要等 `Smd.Path` 的格式驗證(`acqua_scripts/HOOK_diagnose_smd.py`) |
+| 機構預設是 mock | `.env` 沒設 `ACQUA_SETUP_CONTROLLER` 時不發 HTTP,只在 log 印出本來會送的內容(`crane.py`)。設了就走 `HttpCrane` 打 MCC,但 MCC 還要改成收 `{setup_id}` |
+| 直接在 ACQUA 按開始不會換擺位 | 擺位只在從網頁開跑時切換 |
 | 條件式的數值比較未驗證 | `Relation` 2/3/4 的語意是推的,`condeval.py` 有標出來 |
 | 中止擋不住在途的那一筆 | 中止是「不送下一筆」。只剩一筆在跑時按下去會等它跑完 |
 | 供電不符只會記錄不會擋 | `labcore.mismatch()` 算得出來,但還沒接進 `/api/run` 的前置檢查 |

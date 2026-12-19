@@ -2,6 +2,10 @@
 
 > **第二次大工程** ・ 規劃與執行紀錄
 > 開始日期 2026-10-16 ・ 狀態(2026-11-18):**網頁驅動的路線完成並真機驗過;ACQUA 直接跑的掛鉤外部半邊驗完,ACQUA 那半邊待使用者在 ACQUA 裡貼上實測**
+>
+> ⚠️ **2026-12-19 起整個方向改了**:不再用 ACQUA 的 `Setup` 標籤,改成**計畫(Plan)上的切換點**;
+> 擺位只存在 MCC,我們只送 `setup_id`。下面大部分內容是標籤版本的歷史紀錄,
+> 現行做法看最後的變更紀錄、`README.md` 與 `docs/MCC_MOTION_API.md`。
 
 ---
 
@@ -1295,4 +1299,5 @@ import requests, socket, webbrowser, tkinter     # 都可用
 | 2026-11-24 | 3D 尺寸搬到 `soundproofroom/src/spec.json`(純資料,出處寫在每區 `_src`);修好 Vite build(頂層 await 需要 es2022)。全專案整理:刪掉沒人呼叫的整批執行 `run_measurements` 與 `run_mode`;`crane.py` 拿掉沒人讀的裝置狀態(每次 snapshot 都多打一次 MCC);`config.example.json` 補齊 `manual_items` 等行為設定(新機器照抄原本會漏掉人工測項判斷),兩份設定檔拿掉 6 個沒人讀的欄位;設定讀取統一走 `acqua/env.load_config`(`survey.py` 原本沒套 `.env`);刪掉 index.html 約 30 行沒用到的 CSS |
 | 2026-11-24 | **換擺位整組交給 MCC**:`HttpCrane` 改成送 `POST /api/motion/jobs {label: 擺位名稱, targets: {pi: {SZM: 公釐…}}}`、每秒查 `GET /api/motion/jobs/<id>`;順序、並行、防撞由 MCC 決定。不再主動查位置(RP/TP 會讓轉盤歸位)、逐軸逾時交給 MCC、支援 `ACQUA_SETUP_CONTROLLER_TOKEN`。規格 `docs/MCC_MOTION_API.md`(MCC 還沒實作);假 MCC `tools/fake_mcc.py`;`test_mcc_jobs` 29 項全過,`test_hook_bridge` 經假 MCC 全過 |
 | 2026-12-04 | **改用新韌體指令與 MCC 的接線**:`crane.py` 的鍵改成 `SXMA` / `SYMA` / `SZMA` / `RM` / `ESP`(相機升降,離地公分)/ `TO`(桌高,公釐),Pi 編號改成 `pi-01`~`pi-07`,接線照 MCC 的 `room.json`(未在現場核對);還沒接線的軸不送給 MCC、整組都沒接線就不呼叫 MCC。`fake_mcc.py` 改收新鍵,並修好 Windows 上 401 會變成連線被中止的問題;`HttpCrane` 連線被重設時也會給清楚的錯誤。`docs/MCC_MOTION_API.md`、`SYSTEM_OVERVIEW.md` 同步更新 |
+| 2026-12-19 | **改回計畫(Plan)驅動,拿掉 ACQUA 內部標籤**。切換點存在計畫測項上(`items[i].setup = {id, name}`,「從這一筆開始用這個擺位」),在計畫詳細頁編輯,只能放在資料夾交界,不自動重排。擺位只在 MCC 建立,我們只送 `{setup_id}`(`POST /api/motion/jobs`),位置、歸位、避撞全部交給 MCC。按 Run 先對每個用到的擺位打 `POST /api/motion/check`,不過就不跑;跑到一半失敗暫停,讓人選 Retry / Skip / Stop(Skip 那一段記成擺位未套用)。沒設 MCC 時 `MockCrane` 不發 HTTP,只在 log 印出本來會送的內容。刪除:`setuptags.py`、`roomsetups.py`、`setups/`、3D 頁 `soundproofroom/`、擺位清單頁、`HOOK_setup_bridge.py`、`HOOK_diagnose_smd.py`、`/acqua/api/setup-check`、照擺位重排、`test_setupflow` / `test_hook_bridge` / `test_mcc_jobs` / `setup_inventory`。新增 `tests/test_crane.py`、`tests/test_setupcoord.py`。**MCC 那邊要改成收 `{setup_id}`、加 `/api/motion/check`** |
 | | |

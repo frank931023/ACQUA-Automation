@@ -117,8 +117,9 @@ NONBLOCKING = [
     ("/acqua/api/blocking", None),
     ("/acqua/api/status-codes", None),
     ("/acqua/api/last-run", None),
+    ("/acqua/api/setups", None),
 ]
-PAGES = ["/acqua/", "/acqua/plans", "/", "/setups", "/soundproofroom"]
+PAGES = ["/acqua/", "/acqua/plans", "/"]
 
 
 def hammer(seconds, out):

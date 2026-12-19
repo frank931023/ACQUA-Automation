@@ -18,9 +18,15 @@
       "database": "...", "project": "...", "measurement_object": "...",
       "hardware_setting": "BK+GRAS Mouth_2talker_v5_HRPF off_251028",
       "variables": {"DUT_speakerphone_type": "Personal", ...},
-      "items": [{"row_id": 3579, "title": "..."}, ...],
+      "items": [{"row_id": 3579, "title": "...", "path": "..."},
+                {"row_id": 3580, "title": "...", "path": "...",
+                 "setup": {"id": "<MCC 的擺位 id>", "name": "RR-1.5m"}},   ← 切換點
+                ...],
       "manual_excluded": [...]
     }
+
+切換點(item 上的 `setup`)= 「從這一筆開始是這個擺位」。存 MCC 的 id,
+名字只是顯示用 —— 在 MCC 改名不會讓切換點失效。見 acqua/setupcoord.py。
 
 「暫存」與「正式儲存」是同一件事 —— 一律先寫檔再說,免得按了開始才發現
 剛剛選的東西沒留下來。差別只在 title 有沒有填。
@@ -55,6 +61,33 @@ def source_of(snap) -> dict:
         "ctx": snap.get("ctx"),
         "tree_fingerprint": fingerprint_of(snap.get("smds") or []),
     }
+
+
+def switches_of(items) -> list:
+    """[{index, id, name}]:這個計畫的切換點,照順序。"""
+    return [{"index": i, "id": it["setup"].get("id"), "name": it["setup"].get("name")}
+            for i, it in enumerate(items or [])
+            if isinstance(it, dict) and isinstance(it.get("setup"), dict)
+            and it["setup"].get("id")]
+
+
+def carry_switches(old_items, new_items) -> list:
+    """重新存同一個計畫時,把舊的切換點帶到新的 items 上。
+
+    主頁重新勾選再存檔時,送來的 items 沒有 `setup` —— 不帶過來的話,
+    在詳細頁放好的切換點會安靜地消失。用 (row_id, title) 對,對不上的就丟掉。
+    """
+    old = {(it.get("row_id"), it.get("title")): it["setup"]
+           for it in (old_items or [])
+           if isinstance(it, dict) and isinstance(it.get("setup"), dict)}
+    out = []
+    for it in new_items or []:
+        it = dict(it) if isinstance(it, dict) else {"row_id": it}
+        sw = old.get((it.get("row_id"), it.get("title")))
+        if sw and "setup" not in it:
+            it["setup"] = sw
+        out.append(it)
+    return out
 
 
 class TestPlans:
@@ -126,9 +159,9 @@ class TestPlans:
                 "measurement_object": d.get("measurement_object"),
                 "ctx": d.get("ctx"),
             }
-        # 計畫不再帶擺位(2026-11-17):擺位改由每個測項在 ACQUA 裡的
-        # Setup 標籤決定,見 acqua/setuptags.py。舊檔的 setup 欄位在這裡
-        # 丟掉 —— 下次存檔就自然消失,後面的程式不用再認它。
+        # 很舊的計畫檔(2026-11 以前)在最上層帶一個整個計畫共用的 setup,
+        # 指的是本地 setups/ 的擺位 —— 那套已經拿掉了,id 對不上 MCC。
+        # 丟掉,下次存檔就自然消失。現在的切換點在每一筆 item 的 `setup` 上。
         d.pop("setup", None)
         d["items"] = [dict(x) if isinstance(x, dict) else {"row_id": x}
                       for x in (d.get("items") or [])]
@@ -165,6 +198,8 @@ class TestPlans:
                 "created": d.get("created", ""),
                 "updated": d.get("updated", ""),
                 "count": d.get("count", len(d.get("items") or [])),
+                # 切換點摘要 —— 序列頁要在按 Run 之前講出「這一步會換到哪」
+                "switches": switches_of(d.get("items") or []),
                 # 這三個保留扁平欄位 —— 舊頁面與舊計畫檔都還在讀
                 "project": src.get("project") or "",
                 "database": src.get("database") or "",
@@ -172,6 +207,35 @@ class TestPlans:
             })
         out.sort(key=lambda x: x.get("updated") or x.get("created") or "", reverse=True)
         return out
+
+    def set_switches(self, plan_id: str, switches) -> dict:
+        """整份換掉這個計畫的切換點。switches = [{index, setup_id, setup_name}]。
+
+        index 超出範圍丟 ValueError。能不能放在那裡(資料夾邊界)由呼叫端先檢查。
+        只動 items 的 `setup`,其他欄位與 updated 以外的東西都不碰。
+        """
+        d = self.load(plan_id)
+        if d is None:
+            raise KeyError(plan_id)
+        items = d.get("items") or []
+        wanted = {}
+        for sw in switches or []:
+            i = int(sw.get("index"))
+            if not 0 <= i < len(items):
+                raise ValueError("index %d is outside the plan (0 … %d)" % (i, len(items) - 1))
+            sid = str(sw.get("setup_id") or "").strip()
+            if not sid:
+                raise ValueError("setup_id is required (index %d)" % i)
+            wanted[i] = {"id": sid, "name": str(sw.get("setup_name") or sid).strip()[:120]}
+        for i, it in enumerate(items):
+            if i in wanted:
+                it["setup"] = wanted[i]
+            else:
+                it.pop("setup", None)
+        d["items"] = items
+        d["updated"] = datetime.now().isoformat(timespec="seconds")
+        self._write(d)
+        return d
 
     def delete(self, plan_id: str) -> bool:
         path = self._path(plan_id)

@@ -138,14 +138,16 @@ class AcquaBackend(ABC):
                            "warn")
         return len(rows)
 
-    #: 每一筆測項送出**之前**呼叫,簽章 before_item(smd) -> None。
-    #: app.py 在這裡掛上「需要的話先把機構移到該測項的擺位」。
+    #: 每一筆測項送出**之前**呼叫,簽章 before_item(smd, idle=None) -> None。
+    #: app.py 在這裡掛上「這一筆前面有切換點就先叫 MCC 換擺位」。
+    #: idle 是等待期間要定期呼叫的東西(COM 的訊息幫浦)—— 換擺位可能要等好幾分鐘,
+    #: 失敗時還會停在那裡等人回覆。
     #:
     #: 為什麼用注入而不是讓 backend 自己做:機構橋接(crane)活在
     #: Flask 那一端,backend 只該管 ACQUA。而且這樣 mock 後端什麼都不用改。
     #:
-    #: ⚠️ 這個鉤子**不可以丟例外**。丟了會拖垮整批 ——
-    #:    擺位有問題的處理方式是記一筆繼續跑(計畫書 5.0.4)。
+    #: ⚠️ 這個鉤子**不可以丟例外**。丟了會拖垮整批。
+    #:    呼叫完要檢查 cancel_requested:使用者可能在等換擺位的時候按了 Stop。
     before_item = None
 
     def run_before_item(self, smd) -> None:
@@ -157,7 +159,7 @@ class AcquaBackend(ABC):
         if self.before_item is None:
             return
         try:
-            self.before_item(smd)
+            self.before_item(smd, idle=self.pump)
         except Exception as exc:                            # noqa: BLE001
             self.state.log(f"    擺位處理出錯(繼續執行):{exc}", "warn")
 

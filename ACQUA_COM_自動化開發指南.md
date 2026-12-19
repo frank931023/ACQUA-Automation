@@ -153,7 +153,7 @@ ACOPT18 ACQUA COM Interface\
 │   ├── README.md / SETUP.md
 │   ├── app.py / config.json / .env / requirements.txt
 │   ├── acqua\  (COM 後端、SQL 目錄、擺位、狀態…)
-│   ├── templates\ ・ soundproofroom\ ・ acqua_scripts\
+│   ├── templates\ ・ acqua_scripts\
 │   ├── tools\  (檢查、測試、盤點、dump_typelib…)
 │   └── .venv\                                            32-bit Python 3.9 + Flask + pywin32
 │

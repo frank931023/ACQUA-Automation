@@ -648,7 +648,7 @@ class ComBackend(AcquaBackend):
 
         resolved, missing, ambiguous, conflicts = [], [], [], []
         corrected = []          # 序號位移但靠鄰居校正回來的
-        for it in (items or []):
+        for src, it in enumerate(items or []):
             title = str(it.get("title") or "").strip()
             path = str(it.get("path") or "").strip()
             occ = it.get("occ")
@@ -756,7 +756,9 @@ class ComBackend(AcquaBackend):
                              "title": hit.get("title", ""),
                              "path": hit.get("path", ""),
                              "matched_by": how,
-                             "confident": sure})
+                             "confident": sure,
+                             # 在 plan items 裡的位置 —— 切換點靠它對回這一輪的 row_id
+                             "src": src})
 
         unsure = [x for x in resolved if not x["confident"]]
         cross = sum(1 for x in resolved if "跨專案" in x["matched_by"])
@@ -1309,6 +1311,10 @@ class ComBackend(AcquaBackend):
                 # ── 擺位:需要的話先把機構移到位 ──
                 # 鉤子由 app.py 掛上(見 backend_base.before_item)。
                 self.run_before_item(smd)
+                if self.state.cancel_requested:     # 等換擺位的時候按了 Stop
+                    self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
+                    stopped = True
+                    break
 
                 # ⚠️ 單筆出錯**不能**拖垮整批。
                 #    實測(2026-08-21):第 11 筆送出時 ACQUA 丟 "Acqua is busy.",

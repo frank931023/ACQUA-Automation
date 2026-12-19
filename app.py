@@ -19,19 +19,17 @@ import threading
 import time
 
 from flask import (Blueprint, Flask, Response, jsonify, render_template,
-                   request, send_from_directory)
+                   request)
 
 from acqua.labcore import PAIR_LABELS as MIC_PAIR_LABELS
 from acqua import env as env_settings
-from acqua.crane import AXES, axes_manifest as crane_axes_manifest, make_crane
-from acqua.context import parse_ctx, project_id_of
+from acqua.crane import make_crane
+from acqua.context import project_id_of
 from acqua.prefs import Prefs
-from acqua.roomsetups import RoomSetups
 from acqua.runlog import RunLog
-from acqua.sqlcat import raw_query
-from acqua.setupcoord import SetupCoordinator, match_position
+from acqua.setupcoord import SetupCoordinator, switch_allowed, switches_for_run
 from acqua.state import SharedState
-from acqua.testplans import TestPlans, source_of
+from acqua.testplans import TestPlans, carry_switches, source_of, switches_of
 from acqua.worker import make_worker
 
 # 主控台預設是 cp950,印到非 CJK 符號會丟 UnicodeEncodeError 把程式打掛。
@@ -51,15 +49,13 @@ config = {}
 # 測試計畫存在本地 plans/ 資料夾,不寫回 ACQUA 資料庫
 plans = TestPlans(BASE_DIR)
 prefs = Prefs(BASE_DIR)
-# 量測擺位存在本地 setups/ 資料夾,與測試計畫分開 —— 見 acqua/roomsetups.py
-#
-# 目錄可以用 --setups-dir 或 ACQUA_SETUPS_DIR 換掉。這不是為了彈性,是為了
-# **不要讓測試踩到真資料**:測試伺服器跟正在用的服務如果共用同一個
-# setups/,測試開場的「清乾淨」就會把使用者存的擺位一起刪掉。
-room_setups = RoomSetups(os.environ.get("ACQUA_SETUPS_DIR") or BASE_DIR)
-#: 天車位置橋接。真正的位址在讀完設定之後才知道,所以這裡先放 None,
+# 擺位存在天車控制中心(MCC),這邊不存。Plan 裡的切換點只記 MCC 的擺位 id,
+# 見 acqua/setupcoord.py。
+#: 機構橋接。真正的位址在讀完設定之後才知道,所以這裡先放 None,
 #: 由 main() 建起來。import 時就連線會讓 `python -c "import app"` 也去打網路。
 bridge = None
+#: 擺位協調:Plan 的切換點 -> 叫 MCC 換擺位。橋接與逾時在 main() 接上。
+setup_coord = SetupCoordinator(state)
 
 #: 最後一次收到請求的時間。閒置退出用 —— 見 _idle_watchdog。
 _last_seen = [time.monotonic()]
@@ -67,9 +63,7 @@ _last_seen = [time.monotonic()]
 
 @app.before_request
 def _mark_seen():
-    # 靜態檔不算 —— 瀏覽器可能只是在背景抓 favicon
-    if not request.path.startswith("/soundproofroom/src/"):
-        _last_seen[0] = time.monotonic()
+    _last_seen[0] = time.monotonic()
 
 
 # ACQUA 測試自動化整組掛在 /acqua 底下 —— 頁面與 API 都是。
@@ -151,73 +145,17 @@ def index():
     return render_template("index.html", config=config)
 
 
-# ── 聲學測試室 3D 視覺化 ─────────────────────────────
+# ── 擺位(全部在 MCC)────────────────────────────
 #
-# 兩種模式,路由會自動選:
-#   1. 有 build 過 → 直接送 static/soundproofroom/ 底下的成品(離線可用)
-#   2. 沒 build    → 送 templates/soundproofroom.html,用 importmap 從 CDN 取 three.js
-#
-# 不管哪種模式,原始碼都是同一份 soundproofroom/src/。
-ROOM_DIR = os.path.join(BASE_DIR, "soundproofroom")
-ROOM_DIST = os.path.join(BASE_DIR, "static", "soundproofroom")
-
-
-def _room_is_built():
-    return os.path.isfile(os.path.join(ROOM_DIST, "index.html"))
-
-
-@app.route("/soundproofroom")
-@app.route("/soundproofroom/")
-def soundproofroom():
-    if _room_is_built():
-        return send_from_directory(ROOM_DIST, "index.html")
-    return render_template("soundproofroom.html")
-
-
-@app.route("/soundproofroom/src/<path:filename>")
-def soundproofroom_src(filename):
-    """免 build 模式下,直接把原始碼當靜態檔送出去。"""
-    return send_from_directory(os.path.join(ROOM_DIR, "src"), filename)
-
-
-@app.route("/soundproofroom/<path:filename>")
-def soundproofroom_asset(filename):
-    """build 過之後的 assets(js/css/map)。"""
-    if _room_is_built():
-        return send_from_directory(ROOM_DIST, filename)
-    return ("Not built yet", 404)
-
-
-# ── 量測擺位(setup)清單頁 ────────────────────────
-#
-# 跟 /acqua/plans 分開:那一頁排的是「要跑哪些測項」,這一頁存的是
-# 「機構擺在哪裡」。同一個擺位會被好幾批測項共用,綁在一起改一次位置
-# 要去改三個計畫檔。
-@app.route("/setups")
-def setups_page():
-    return render_template("setups.html")
-
-
-@app.route("/setups/<setup_id>")
-def setup_detail_page(setup_id):
-    d = room_setups.load(setup_id)
-    if d is None:
-        return render_template("setups.html", missing=setup_id), 404
-    return render_template("setup_detail.html", setup_id=setup_id)
-
-
-# ── 擺位與機構 ───────────────────────────────────
-#
-# 全部在 /api/room 底下。刻意不掛進 acqua_bp —— 這組 API 跟 ACQUA 的
-# COM 工作佇列完全無關,ACQUA 的掛鉤在量測開始前就會呼叫。
-#
-# 這裡**沒有**給人看實機位置、手動推機構的 API。那類即時操作屬於天車
-# 控制中心(MCC);本專案只負責設計擺位,並在測試執行時自動套用。
+# 這邊不存擺位、不看位置。三支 API 都只是把話轉給 MCC:
+#   /api/setups            Plan 詳細頁放切換點時,從 MCC 的擺位清單挑
+#   /api/setup-preflight   按下 Run 時,序列用到的每個擺位都問 MCC 一次
+#   /api/setup-hold        換擺位失敗、序列停住時,網頁按 Retry / Skip
 def _no_bridge():
     """bridge 是 main() 建的(位址要等 config 讀完才知道)。
 
-    有人用 `flask run` 之類的方式跳過 main() 起服務時,每一支 /api/room/*
-    都會爆 AttributeError: 'NoneType' —— 那看起來像程式壞了,其實是沒照
+    有人用 `flask run` 之類的方式跳過 main() 起服務時,這幾支都會爆
+    AttributeError: 'NoneType' —— 那看起來像程式壞了,其實是沒照
     app.py 的入口起。回一個講得清楚的 503,照 _cmd() 檢查 worker 的做法。
     """
     return jsonify(ok=False,
@@ -225,182 +163,78 @@ def _no_bridge():
                          "with `python app.py` (not `flask run`)"), 503
 
 
-@app.route("/api/room/axes")
-def api_room_axes():
-    """軸清單(行程以場景單位表示)。
+@acqua_bp.route("/api/setups")
+def api_setups():
+    """[*] MCC 存好的擺位(沒接 MCC 時是內建的 mock-A/B/C)。
 
-    3D 頁拿這個跟 spec.json 交叉比對 —— 兩邊的行程刻意各存一份(後端不能
-    拿瀏覽器送來的範圍當行程上限),所以要有個地方會在不一致時示警,
-    不然就變成「一份寫死的數字,沒人知道它跟另一份不一樣」。存擺位時
-    超出後端行程的值會被夾回範圍內,不一致時畫面跟存檔就會對不上。
-    """
-    return jsonify(ok=True, axes=crane_axes_manifest())
-
-
-#: 擺位協調:Setup 標籤 -> 機構動作,見 acqua/setupcoord.py。
-#: 機構橋接與逾時要等 main() 讀完設定才知道,在那裡接上。
-setup_coord = SetupCoordinator(state, room_setups, raw_query)
-
-
-@app.route("/api/room/current")
-def api_room_current():
-    """[*] 機構現在停在哪一個存好的擺位上。
-
-    為什麼需要這支
-    ──────────────
-    測項的 `Setup` 標籤說「我要哪個擺位」,但要知道「現在是不是已經在
-    那裡了」才能決定要不要移動 —— 不然每一筆都會重跑一次移動,
-    而移動要好幾分鐘。
-
-    執行器與 ACQUA 掛鉤都用這支,見 acqua_scripts/SETUP_AUTOMATION_PLAN.md。
-
-    怎麼判斷
-    ────────
-    拿目前每根軸的位置,跟每個存好的擺位逐軸比對。全部落在容差內就算命中。
-    沒有命中的話回 setup=None —— 那不是錯誤,只是機構停在一個沒存過的
-    位置上(例如有人手動調過)。
+    不排 COM 佇列 —— 量測正在跑的時候也要能編輯下一個 Plan。
     """
     if bridge is None:
         return _no_bridge()
-
-    snap = bridge.snapshot()
-    axes = snap.get("axes") or {}
-    matched, scored = match_position(
-        {k: v["value"] for k, v in axes.items()}, room_setups.list())
-    estimated = any(v.get("estimated") for v in axes.values())
-
-    return jsonify(
-        ok=True,
-        setup=(matched or {}).get("name") or None,
-        setup_id=(matched or {}).get("id") or None,
-        # 位置是推估的時候要講出來 —— 呼叫端可能想拒絕在這種狀態下判斷
-        estimated=estimated,
-        kind=snap.get("kind"),
-        # ⚠️ 不能寫 bool(snap["job"]) —— 作業跑完留在那裡當紀錄不會清掉,
-        #    那樣寫的話第一次移動之後這支就永遠回報「移動中」。
-        moving=bridge.busy(),
-        closest=scored[:3],
-    )
-
-
-@app.route("/api/room/not-applied", methods=["POST"])
-def api_room_not_applied():
-    """[*] 「這一筆沒套用到指定擺位」—— 給 **ACQUA 內部的掛鉤** 回報用。
-
-    為什麼要有這支
-    ──────────────
-    擺位有兩條驅動路線:
-
-        我們主導   /api/run 逐筆送出,送之前自己把機構移好
-                   -> 沒套用到就由 SetupCoordinator.before_item() 記下來
-        ACQUA 主導 使用者直接在 ACQUA 按執行,繞過我們的網頁
-                   -> 掛鉤 before_each_measurement.py 讀 Tags.Value("Setup"),
-                      打這支叫我們移動;移不動的時候**也要留下紀錄**
-
-    第二條路沒有這支就等於沒有防線 ⑤ —— 掛鉤只能在 ACQUA 視窗印一行字,
-    而無人值守時沒有人看得到。有了這支,那幾筆一樣會出現在跑完的摘要、
-    CSV 與報告旁邊的警告清單裡。
-
-    **不排 COM 佇列** —— 掛鉤是在量測開始前呼叫的,那時工作執行緒正忙,
-    排佇列會讓 ACQUA 卡在那裡等我們,等到天荒地老。
-    """
-    body = request.get_json(silent=True) or {}
-    wanted = str(body.get("wanted") or "").strip()
-    if not wanted:
-        return jsonify(ok=False, error="wanted is required"), 400
-
-    # row_id 是選填 —— 掛鉤那端只拿得到標題(ACQUA 腳本環境沒有 row id)。
-    # 給了就用,沒給標 -1,這樣結果比對時至少看得出「有這麼一筆」。
-    raw = body.get("row_id")
-    row_id = int(raw) if str(raw or "").lstrip("-").isdigit() else -1
-    count = setup_coord.note_not_applied(
-        row_id, str(body.get("smd") or body.get("title") or ""),
-        wanted, str(body.get("reason") or "未說明")[:120])
-    return jsonify(ok=True, count=count)
-
-
-@app.route("/api/room/apply", methods=["POST"])
-def api_room_apply():
-    """[*] 把一個存好的擺位送去實機 —— 給 **ACQUA 內部的掛鉤** 用。
-
-    吃 {setup_name}:SMD 的 Setup 標籤存的是**名稱**,掛鉤那端沒有 id,
-    硬要它自己查一次表只是多一個會壞的地方。
-
-    整組送給機構橋接(真機時交給 MCC 決定順序與防撞,見 docs/MCC_MOTION_API.md)。
-    從我們網頁開跑的那條路不經過這支,由 SetupCoordinator 直接叫 bridge。
-    """
-    if bridge is None:
-        return _no_bridge()
-    body = request.get_json(silent=True) or {}
-    name = str(body.get("setup_name") or "").strip()
-    if not name:
-        return jsonify(ok=False, error="setup_name is required"), 400
-    d = room_setups.find(name)
-    if d is None:
-        return jsonify(ok=False, error="找不到擺位「%s」" % name), 404
-    # 整組都送,不先扣掉「看起來已經到位」的軸 —— 我們這邊的位置可能是
-    # 推估的(剛開機、上次沒回報),MCC / 韌體那邊才知道真正在哪。
-    # 已經在那裡的軸,韌體走 0 mm 就結束了。
-    moves = sorted((k, v) for k, v in (d.get("axes") or {}).items() if k in AXES)
-    if not moves:
-        return jsonify(ok=False, error="擺位「%s」沒有任何認得的軸" % name), 400
     try:
-        job = bridge.submit(moves, label=d.get("name") or name)
+        return jsonify(ok=True, setups=bridge.list_setups(), kind=bridge.kind)
     except RuntimeError as exc:
-        return jsonify(ok=False, error=str(exc), **bridge.snapshot()), 409
-    state.log("套用擺位「%s」到實機(%d 根軸)" % (d.get("name") or name, len(moves)))
-    return jsonify(ok=True, job=job)
+        return jsonify(ok=False, error=str(exc), kind=bridge.kind), 502
 
 
-# ── 擺位的增刪改查 ───────────────────────────────
-@app.route("/api/room/setups", methods=["GET", "POST"])
-def api_room_setups():
-    if request.method == "GET":
-        # 一起回存放位置。使用者會想知道「我的擺位在哪個資料夾」,而測試
-        # 靠它確認自己沒有打到正在用的服務(刪錯地方一次就夠了)。
-        return jsonify(ok=True, setups=room_setups.list(), dir=room_setups.dir)
+@acqua_bp.route("/api/setup-preflight", methods=["POST"])
+def api_setup_preflight():
+    """[*] 開跑前:序列裡每個 Plan 用到的每個擺位,都叫 MCC 檢查一次(什麼都不動)。
 
+    {plan_ids: [...]} -> {ok, kind, setups: [{id, name, used_by, ok, error}]}
+
+    為什麼每個擺位都問:MCC 會看整個房間(裝置在不在線、有沒有歸位、
+    行程、順序會不會撞)。跑到第三個小時才在第 5 個切換點被擋下來,
+    人早就走了 —— 所以按下 Run 的那一刻就全部問完,有一個不行就不開跑。
+
+    連不到 MCC 也算不行。mock 模式一律通過(畫面會標示機構為模擬)。
+    """
+    if bridge is None:
+        return _no_bridge()
     body = request.get_json(silent=True) or {}
-    if not (body.get("axes") or {}):
-        return jsonify(ok=False, error="沒有任何軸的位置 —— 存不出擺位"), 400
-    d = room_setups.save(
-        setup_id=body.get("id"),
-        name=body.get("name", ""),
-        description=body.get("description", ""),
-        axes=body.get("axes"))
-    state.log("已儲存擺位「%s」(%d 根軸)" % (d["name"], d["count"]))
-    return jsonify(ok=True, setup=d, setups=room_setups.list())
+    wanted, order = {}, []
+    for pid in body.get("plan_ids") or []:
+        plan = plans.load(str(pid))
+        if plan is None:
+            continue
+        for it in plan.get("items") or []:
+            sw = it.get("setup") if isinstance(it, dict) else None
+            if not (isinstance(sw, dict) and sw.get("id")):
+                continue
+            sid = str(sw["id"])
+            if sid not in wanted:
+                wanted[sid] = {"id": sid, "name": sw.get("name") or sid, "used_by": []}
+                order.append(sid)
+            title = plan.get("title") or pid
+            if title not in wanted[sid]["used_by"]:
+                wanted[sid]["used_by"].append(title)
+    results = setup_coord.preflight([wanted[k] for k in order])
+    ok = all(r["ok"] for r in results)
+    if results:
+        state.log("開跑前檢查擺位:%d 個,%s" % (
+            len(results), "全部可以" if ok else
+            "%d 個不行" % sum(1 for r in results if not r["ok"])),
+            "info" if ok else "warn")
+    return jsonify(ok=ok, kind=bridge.kind, setups=results)
 
 
-@app.route("/api/room/setups/<setup_id>", methods=["GET", "POST", "DELETE"])
-def api_room_setup_one(setup_id):
-    if request.method == "DELETE":
-        ok = room_setups.delete(setup_id)
-        return jsonify(ok=ok, setups=room_setups.list())
+@acqua_bp.route("/api/setup-hold", methods=["POST"])
+def api_setup_hold():
+    """[*] 換擺位失敗、序列停在某一筆前面時的回覆:{action: "retry" | "skip"}。
 
-    d = room_setups.load(setup_id)
-    if d is None:
-        return jsonify(ok=False, error="找不到這個擺位"), 404
-
-    if request.method == "POST":
-        # 只給了名稱/說明就不動位置 —— 改個名字不該把擺位洗掉。
-        body = request.get_json(silent=True) or {}
-        d = room_setups.save(
-            setup_id=setup_id,
-            name=body.get("name", d.get("name", "")),
-            description=body.get("description", d.get("description", "")),
-            axes=body.get("axes") if body.get("axes") is not None else d.get("axes"))
-        return jsonify(ok=True, setup=d, setups=room_setups.list())
-
-    # 連軸的定義一起回(行程、單位、在哪台 Pi)—— 詳細頁的輸入框要靠它
-    # 做範圍提示與驗證。分兩支 API 的話畫面會先畫出一半再跳動。
-    #
-    # 刻意**不**讀實機位置:這一頁顯示的是存檔裡的數字,不是機構現在在哪。
-    # 兩者混在同一張表上,使用者會分不清自己在改哪一個。
-    axes = d.get("axes") or {}
-    rows = [{**a, "target": axes[a["id"]]}
-            for a in crane_axes_manifest() if a["id"] in axes]
-    return jsonify(ok=True, setup=d, axes=rows)
+    要中止就照常打 /api/cancel。**不排 COM 佇列** —— 工作執行緒正停在那裡等這個回覆。
+    """
+    body = request.get_json(silent=True) or {}
+    action = str(body.get("action") or "").strip().lower()
+    try:
+        ok = setup_coord.answer(action)
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    if not ok:
+        return jsonify(ok=False, error="Nothing is waiting for a setup answer"), 409
+    state.log("    → " + ("Retry:再送一次" if action == "retry"
+                           else "Skip:這一段在目前位置量"))
+    return jsonify(ok=True)
 
 
 # ── 狀態與事件串流 ───────────────────────────────────
@@ -688,11 +522,18 @@ def api_run():
     comment = str(body.get("comment") or "").strip()[:250]
 
     state.set(blocking_window=None)
-    # 擺位:讀標籤(含資料夾繼承),需要的話為了少移動而重排(不拆群組)
-    snap_now = state.snapshot()
-    row_ids = setup_coord.prepare(snap_now.get("ctx"), row_ids,
-                                  snap_now.get("smds"),
-                                  regroup=bool(body.get("group_by_setup", True)))
+    # 擺位:Plan 的切換點(/api/plans/<id>/prepare 已經對回這一輪的 row_id)。
+    # 順序照送來的,不重排 —— 切換點是人放的,重排就對不上了。
+    switches = {}
+    for sw in body.get("switches") or []:
+        try:
+            rid = int(sw.get("row_id"))
+        except (TypeError, ValueError):
+            continue
+        if rid in row_ids and sw.get("setup_id"):
+            switches[rid] = {"id": str(sw["setup_id"]),
+                             "name": str(sw.get("setup_name") or sw["setup_id"])}
+    setup_coord.begin(switches)
 
     cmd = worker.submit("run_smds", row_ids=row_ids, comment=comment)
 
@@ -705,42 +546,6 @@ def api_run():
         return jsonify(ok=False, error=str(exc)), 400
 
     return jsonify(ok=True, queued=len(row_ids))
-
-
-@acqua_bp.route("/api/setup-check", methods=["POST"])
-def api_setup_check():
-    """[*] 開跑前的擺位標籤檢查(計畫書防線 ①②)。**只報告,不擋。**
-
-    取代原本「這個計畫沒設 setup」的提醒。擺位改由 ACQUA 裡的 Setup 標籤
-    決定之後,會出錯的地方變成「忘了標」和「名稱打錯」—— 這支把兩種都在
-    按下執行之前講出來,打錯的還附上最接近的名稱。
-
-    為什麼不擋:擺位是加分項。打錯一個字不該讓一整晚的批次跑不起來,
-    那幾筆會照常量、記一筆警告(防線 ⑤)。要不要先回去修,讓人決定。
-
-    走 SQL 不排 COM 佇列 —— 前一批還在跑的時候也要能檢查下一批。
-
-    兩種問法:
-        {row_ids, ctx}   單批頁:剛勾的那幾筆,在哪個專案勾的
-        {plan_id}        序列頁:一個存好的計畫 —— 它可能屬於別的資料庫,
-                         所以用計畫自己記的 ctx,不用目前開著的專案
-    """
-    body = request.get_json(silent=True) or {}
-    if body.get("plan_id"):
-        plan = plans.load(body["plan_id"])
-        if plan is None:
-            return jsonify(ok=False, error="Plan not found"), 404
-        row_ids = [int(x["row_id"]) for x in (plan.get("items") or [])]
-        ctx = (plan.get("source") or {}).get("ctx")
-    else:
-        row_ids = [int(r) for r in (body.get("row_ids") or [])
-                   if str(r).lstrip("-").isdigit()]
-        ctx = body.get("ctx") or state.snapshot().get("ctx")
-    if not parse_ctx(ctx)[2]:
-        # 舊計畫沒記 ctx —— 判斷不了是哪個專案,不要拿目前的專案硬猜
-        return jsonify(ok=False, error="This plan has no project context "
-                       "(legacy format)"), 400
-    return jsonify(ok=True, **setup_coord.check(ctx, row_ids))
 
 
 @acqua_bp.route("/api/health")
@@ -982,6 +787,10 @@ def api_plans():
     if not items:
         return jsonify(ok=False, error="No items — cannot save a plan"), 400
     s = state.snapshot()
+    # 更新既有的計畫時,把詳細頁放好的切換點帶過來 —— 主頁送來的 items 沒有它
+    old = plans.load(body["id"]) if body.get("id") else None
+    if old:
+        items = carry_switches(old.get("items"), items)
     # source = 「這批測項是在哪裡挑的」。跨庫執行時要靠它知道切去哪,
     # 也要靠 ctx 判斷能不能直接用 row_id(見 acqua/context.py)。
     d = plans.save(
@@ -1022,6 +831,38 @@ def api_plan_one(plan_id):
         return jsonify(ok=True, plan=d, plans=plans.list())
 
     return jsonify(ok=True, plan=d)
+
+
+@acqua_bp.route("/api/plans/<plan_id>/switches", methods=["POST"])
+def api_plan_switches(plan_id):
+    """[*] 整份換掉這個計畫的切換點:{switches: [{index, setup_id, setup_name}]}。
+
+    index = 這個擺位從 plan items 的第幾筆開始(0 起算)。不能放在同一個資料夾的
+    兩筆中間(常常是「錄音 -> 分析」,中間換擺位只會讓機構白動)。
+    """
+    plan = plans.load(plan_id)
+    if plan is None:
+        return jsonify(ok=False, error="Plan not found"), 404
+    body = request.get_json(silent=True) or {}
+    items = plan.get("items") or []
+    switches = body.get("switches") or []
+    for sw in switches:
+        try:
+            i = int(sw.get("index"))
+        except (TypeError, ValueError):
+            return jsonify(ok=False, error="index must be a number"), 400
+        if 0 <= i < len(items) and not switch_allowed(items, i):
+            return jsonify(ok=False, error=(
+                "Item %d is in the same folder as the one before it — a setup switch "
+                "can only go at a folder boundary" % (i + 1))), 400
+    try:
+        d = plans.set_switches(plan_id, switches)
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    state.log("計畫「%s」的切換點:%s" % (
+        d.get("title"), "、".join("第 %d 筆 → %s" % (x["index"] + 1, x["name"])
+                                 for x in switches_of(d.get("items"))) or "(無)"))
+    return jsonify(ok=True, plan=d, plans=plans.list())
 
 
 @acqua_bp.route("/api/mos")
@@ -1180,7 +1021,19 @@ def api_plan_prepare(plan_id):
     elif rep.get("needs_review"):
         detail += " ・ %d 項要確認" % rep["needs_review"]
     r.note("對應測項", detail)
+
+    # 切換點對回這一輪的 row_id。掛著切換點的那一筆對不上時,往下移到
+    # 下一筆對得上的(不然後面整段會在錯的位置量),並講出來。
+    by_row, notes = switches_for_run(plan.get("items") or [], rep["resolved"])
+    switches = [{"row_id": rid, "setup_id": v["id"], "setup_name": v["name"]}
+                for rid, v in by_row.items()]
+    if switches or notes:
+        r.note("擺位切換點", "%d 個" % len(switches)
+               + ("" if not notes else " ・ ⚠️ " + ";".join(notes)))
+    for n in notes:
+        state.log("⚠️ " + n, "warn")
     return jsonify(ok=True, steps=r.steps, plan=plan, resolution=rep,
+                   switches=switches, switch_notes=notes,
                    row_ids=[x["row_id"] for x in rep["resolved"]],
                    ctx=state.snapshot().get("ctx"), state=state.snapshot())
 
@@ -1458,7 +1311,7 @@ def _idle_watchdog(seconds, port):
 
 
 def main():
-    global worker, config, bridge, room_setups
+    global worker, config, bridge
 
     app.register_blueprint(acqua_bp)
 
@@ -1466,18 +1319,11 @@ def main():
     ap.add_argument("--config")
     ap.add_argument("--backend", choices=["mock", "com"])
     ap.add_argument("--port", type=int)
-    ap.add_argument("--setups-dir", metavar="DIR",
-                    help="擺位存放的位置(預設是專案底下的 setups/)。"
-                         "測試請務必指到別的地方,不然會刪到真的擺位")
     ap.add_argument("--idle-exit", type=int, default=None, metavar="SEC",
                     help="沒人用且沒在跑超過這麼多秒就自動退出(0 = 不退出)")
     ap.add_argument("--open", action="store_true",
                     help="伺服器起來之後自動開瀏覽器")
     args = ap.parse_args()
-
-    if args.setups_dir:
-        room_setups = RoomSetups(args.setups_dir)
-        print("setups : %s" % room_setups.dir)
 
     config = env_settings.load_config(BASE_DIR, args.config)
     for line in (config.get("_env_overrides") or []):
@@ -1490,14 +1336,15 @@ def main():
     if config.get("backend") == "mock":
         print("         (mock - does not talk to a real ACQUA)")
 
-    # 天車橋接:位址空的就用模擬位置。刻意印出來 —— 「我以為在看實機,
-    # 其實是模擬的」是這類頁面最貴的誤會。
+    # 機構橋接:位址空的就用模擬(假裝送出、假裝成功)。刻意印出來 ——
+    # 「我以為機構有動,其實是模擬的」是這類系統最貴的誤會。
     sc = config.get("setup_controller") or {}
     crane_url = sc.get("url") or ""
-    bridge = make_crane(crane_url, sc.get("token") or "")
+    bridge = make_crane(crane_url, sc.get("token") or "", log=state.log)
+    state.set(crane_kind=bridge.kind)
     print("crane  : %s" % (crane_url if bridge.kind == "http"
-                           else "mock (simulated positions - set "
-                                "ACQUA_SETUP_CONTROLLER to drive real hardware)"))
+                           else "mock (setup switches are pretended, nothing is sent - "
+                                "set ACQUA_SETUP_CONTROLLER to use the MCC)"))
 
     state.runlog = RunLog(BASE_DIR)
     pending = state.runlog.unfinished()
@@ -1546,8 +1393,7 @@ def main():
 
     print(f"\nOpen  http://{host}:{port}")
     print(f"   Test run    http://{host}:{port}/acqua")
-    print(f"   Test room   http://{host}:{port}/soundproofroom")
-    print(f"   Setup list  http://{host}:{port}/setups\n")
+    print(f"   Sequence    http://{host}:{port}/acqua/plans\n")
 
     if args.open:
         _open_browser_when_ready(f"http://{host}:{port}/acqua/", port)
