@@ -124,6 +124,12 @@
   /* 兩段式確認:按一下只是把按鈕「舉起來」,再按一次才真的執行 */
   button.arming { background:var(--fail); border-color:var(--fail); color:#fff; }
 
+  /* 擺位切換點的區段顏色(測試頁、計畫編輯器共用):照順序輪流,
+     相鄰兩段一定不同色。避開 warn / fail 的色系,免得被看成警告。 */
+  .sw0 { --sw:var(--brand); }
+  .sw1 { --sw:#7B61D9; }
+  .sw2 { --sw:#2F7FD8; }
+
 </style>
 
 <script>

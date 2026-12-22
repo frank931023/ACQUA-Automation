@@ -6,7 +6,7 @@
    內容再長也只在 drawer 裡面捲。
 
    宿主頁面要提供:
-     window.__navPage   目前頁面的代號('run' / 'plans')
+     window.__navPage   目前頁面的代號('run' / 'plans' / 'settings')
    會用到的共用 API(有才用,沒有就跳過):
      /acqua/api/status      顯示連線狀態
      /acqua/api/clear-run   清除殘留
@@ -67,6 +67,7 @@
   <a href="/acqua/" id="nav-run" title="Test run">▶</a>
   <a href="/acqua/plans" id="nav-plans" title="Sequence">⧉</a>
   <div class="sp"></div>
+  <a href="/acqua/settings" id="nav-settings" title="Settings — MCC address, setup names">⚙</a>
   <div class="st" id="nav-dot" title="Connection"></div>
 </nav>
 
@@ -77,6 +78,7 @@
     <div class="links">
       <a href="/acqua/" data-p="run"><i>▶</i>Test run</a>
       <a href="/acqua/plans" data-p="plans"><i>⧉</i>Sequence</a>
+      <a href="/acqua/settings" data-p="settings"><i>⚙</i>Settings</a>
     </div>
     <div class="sec">
       <div>Connection</div>

@@ -393,7 +393,7 @@ check("換搜尋或排序會回第一頁", pl_html.count("page = 1;") >= 3)
 check("過濾後頁數縮水會自動修正", "if (page > pages) page = pages;" in pl_html)
 
 
-print("\n=== M. 擺位全部在 MCC:這邊沒有 3D 頁、沒有擺位存檔、不讀 ACQUA 標籤 ===")
+print("\n=== M. 擺位:這邊只有名稱(⚙ 設定頁),位置全在 MCC;不讀 ACQUA 標籤 ===")
 _pl2 = read("templates/plans.html")
 _idx2 = read("templates/index.html")
 _crane = read("acqua/crane.py")
@@ -407,9 +407,26 @@ check("沒有本地擺位與 3D 頁的路由",
                                  '"/api/setup-check"')))
 check("側邊欄沒有 Room / Setup list", "/soundproofroom" not in _nav and '"/setups"' not in _nav)
 check("單批頁不再查標籤", "setup-check" not in _idx2 and "rn-setup" not in _idx2)
-# 只送 id —— 怎麼走、會不會撞、有沒有歸位都是 MCC 判斷
-check("送給 MCC 的只有 setup_id", '{"setup_id": job["setup_id"]}' in _crane
-      and "targets" not in _crane)
+# 只送名稱(= setup_id)+ 我們的 request_id / 回報網址 —— 怎麼走、會不會撞都是 MCC 判斷
+check("送給 MCC 的是 setup_id + request_id(+ report_url),沒有位置",
+      '{"setup_id": job["setup_id"], "request_id": job["id"]}' in _crane
+      and '"report_url"' in _crane and "targets" not in _crane)
+# 2026-12-23:MCC 位址與擺位名稱改在 ⚙ 設定頁
+_set = read("templates/settings.html")
+check("⚙ 設定頁:側邊欄有齒輪、頁面存在", '/acqua/settings' in _nav and "nav-settings" in _nav
+      and '"/settings"' in app)
+check("設定頁能改 MCC 位址、測連線、加/刪擺位名稱",
+      all(x in _set for x in ("/acqua/api/settings/mcc", "/acqua/api/settings/mcc/test",
+                              "/acqua/api/settings/setups")))
+check("擺位名稱規則前後端同一條", "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" in _set
+      and "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" in read("acqua/mccsettings.py"))
+check("下拉選單只列設定頁的清單(不再問 MCC 要清單)", "mcc_settings.setups()" in app
+      and "list_setups" not in _crane and "list_setups" not in app)
+check("MCC 回報記進 md", '"/api/mcc/report"' in app and "mcc_reports.record" in app
+      and "mcc_reports.md" in read("acqua/mccreport.py"))
+check("不在清單裡的擺位:開跑前擋、/api/run 也擋", "Not in the setup list" in app
+      and "not in the ⚙ Settings list" in app)
+check(".env 不再設 MCC 位址", "ACQUA_SETUP_CONTROLLER" not in read("acqua/env.py"))
 check("這邊不碰位置", "AXES" not in _crane and "to_device" not in _crane
       and "match_position" not in read("acqua/setupcoord.py"))
 check("開跑前問 MCC 的檢查端點", '"/api/motion/check"' in _crane)

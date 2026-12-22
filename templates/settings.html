@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings — ACQUA Automation</title>
+{% include '_ui.html' %}
+<style>
+  /* ⚙ 設定頁:左 MCC 連線與回報,右 擺位名稱清單。
+     不需要 ACQUA —— 所以不掛 _gate(ACQUA 沒開也要能改設定)。 */
+  .work { grid-template-columns:minmax(300px,1fr) minmax(0,1.2fr); }
+  @media (max-width:1000px) { .work { grid-template-columns:1fr; } }
+  .panel { overflow-y:auto; }
+  .hint { font-size:12px; color:var(--muted); margin:6px 0 0; }
+  .msg { font-size:12px; margin-top:8px; min-height:18px; }
+  .msg.ok { color:var(--ok); } .msg.bad { color:var(--fail); }
+  .mode { display:inline-block; font-size:11px; font-weight:600; padding:2px 8px;
+          border-radius:6px; border:1px solid var(--line); }
+  .mode.http { color:var(--brand); border-color:var(--brand); background:var(--brand-soft); }
+  .mode.mock { color:var(--warn); border-color:#b7791f66; background:#b7791f0f; }
+  .kv2 { font-size:12px; color:var(--muted); margin-top:8px; word-break:break-all; }
+  .kv2 code { font:12px Consolas,monospace; color:var(--fg); background:var(--sunk);
+              padding:1px 5px; border-radius:4px; }
+  .warnline { font-size:12px; color:var(--warn); margin-top:6px; }
+
+  .sl { border:1px solid var(--line); border-radius:8px; margin-top:10px; }
+  .sl .r { display:flex; align-items:center; gap:10px; padding:7px 10px;
+           border-bottom:1px solid var(--line); }
+  .sl .r:last-child { border-bottom:none; }
+  .sl .nm { font:600 13px Consolas,monospace; min-width:120px; }
+  .sl .note { flex:1; min-width:0; }
+  .sl .note input { padding:3px 7px; font-size:12px; border-color:transparent; background:transparent; }
+  .sl .note input:hover, .sl .note input:focus { border-color:var(--line); background:var(--panel); }
+  .sl .use { font-size:11px; color:var(--muted); white-space:nowrap; }
+  .sl .use.on { color:var(--brand); cursor:help; }
+  .sl .r.orphan .nm { color:var(--fail); }
+  .addrow { display:flex; gap:7px; margin-top:10px; }
+  .addrow input.n { flex:0 0 190px; font-family:Consolas,monospace; }
+  .addrow input.d { flex:1; }
+  .addrow input.bad { border-color:var(--fail); }
+
+  .rep { font:11px/1.5 Consolas,monospace; border:1px solid var(--line); border-radius:8px;
+         padding:6px 9px; margin-top:8px; max-height:240px; overflow-y:auto; }
+  .rep div { padding:2px 0; border-bottom:1px dashed var(--line); }
+  .rep div:last-child { border-bottom:none; }
+  .rep .error, .rep .aborted { color:var(--fail); }
+  .rep .done { color:var(--ok); }
+</style>
+</head>
+<body>
+
+<script>window.__navPage = 'settings';</script>
+<div class="shell">
+{% include '_nav.html' %}
+<main class="work">
+  <!-- ── 左:MCC 連線 ─────────────────────────── -->
+  <section class="panel">
+    <h2>MCC (setup controller)</h2>
+    <div class="row"><span class="mode" id="mode">…</span></div>
+    <label>IP address</label>
+    <input type="text" id="host" placeholder="e.g. 192.168.1.50 — empty = simulated (nothing is sent)"
+           spellcheck="false">
+    <label>Port</label>
+    <input type="text" id="port" placeholder="5001" spellcheck="false" style="width:120px">
+    <label>Token</label>
+    <input type="password" id="token" placeholder="the MCC's API_TOKEN — leave empty to keep it"
+           autocomplete="new-password">
+    <div class="hint" id="tok-hint"></div>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="btn-save">Save</button>
+      <button id="btn-test">Test connection</button>
+      <span style="flex:1"></span>
+      <button class="ghost" id="btn-tokclear" style="display:none">Remove token</button>
+    </div>
+    <div class="msg" id="mcc-msg"></div>
+    <p class="hint">At a setup switch the sequence sends <code>POST /api/motion/jobs</code> with
+      the setup name to this address and waits until the MCC says it is in place.
+      The API is described in <code>docs/MCC_MOTION_API.md</code>.</p>
+
+    <h2>Reports from the MCC</h2>
+    <div class="kv2">The MCC reports the end of each move to<br><code id="rep-url">—</code></div>
+    <div class="warnline" id="rep-warn" style="display:none"></div>
+    <div class="kv2">Recorded in <code id="rep-file">logs/mcc_reports.md</code> — for now they are
+      only recorded; whether a move succeeded is still decided by polling the MCC.</div>
+    <div class="rep" id="rep"><div style="color:var(--faint)">No report received since the service started</div></div>
+  </section>
+
+  <!-- ── 右:擺位名稱 ─────────────────────────── -->
+  <section class="panel">
+    <h2>Setups</h2>
+    <p class="hint" style="margin-top:0">The names you can pick for a setup switch (Test run and
+      Sequence pages). The name is what is sent to the MCC as <code>setup_id</code>, so it must
+      match the setup's name on the MCC.</p>
+    <div class="addrow">
+      <input type="text" class="n" id="new-name" placeholder="Name, e.g. RR_2m3" spellcheck="false" maxlength="32">
+      <input type="text" class="d" id="new-note" placeholder="Note (optional), e.g. reverberant room 2.3 m" maxlength="120">
+      <button class="primary" id="btn-add">Add</button>
+    </div>
+    <div class="hint" id="rule"></div>
+    <div class="msg" id="add-msg"></div>
+    <div class="sl" id="list"><div class="empty">Loading…</div></div>
+  </section>
+</main>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// 跟 acqua/mccsettings.py 的 NAME_RE 同一條(畫面先擋,伺服器一定再檢查一次)
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+let V = null;
+
+async function call(url, method = 'GET', body) {
+  try {
+    const r = await fetch(url, {method, headers: {'Content-Type': 'application/json'},
+                                body: body === undefined ? undefined : JSON.stringify(body)});
+    return await r.json();
+  } catch (e) { return {ok: false, error: String(e)}; }
+}
+
+function show(v) {
+  V = v;
+  const m = v.mcc || {};
+  $('#mode').className = 'mode ' + (v.kind || '');
+  $('#mode').textContent = v.kind === 'http'
+    ? `Connected mode — moves are sent to http://${m.host}:${m.port}`
+    : 'Simulated — no MCC address, setup switches are only logged';
+  if (document.activeElement !== $('#host')) $('#host').value = m.host || '';
+  if (document.activeElement !== $('#port')) $('#port').value = m.port || '';
+  $('#tok-hint').textContent = m.has_token ? 'A token is set (hidden).' : 'No token set.';
+  $('#btn-tokclear').style.display = m.has_token ? '' : 'none';
+  $('#rule').textContent = 'Rule: ' + v.name_rule + '.';
+  $('#rep-url').textContent = v.report_url || '(set the MCC address first)';
+  $('#rep-file').textContent = v.reports_file || '';
+  const w = $('#rep-warn');
+  w.style.display = v.listens_local_only && m.host && !/^127\.|^localhost$/.test(m.host) ? '' : 'none';
+  w.textContent = 'This service only listens on 127.0.0.1, so another PC cannot reach it. '
+    + 'To receive reports, set ACQUA_WEB_HOST=0.0.0.0 in .env and restart the service '
+    + '(the pages are then reachable from the network too).';
+  const reps = v.reports || [];
+  $('#rep').innerHTML = reps.length ? reps.map(r =>
+    `<div class="${esc(r.state)}">${esc(r.received.replace('T', ' '))} · <b>${esc(r.setup_id)}</b> → `
+    + `${esc(r.state)}${r.error ? ' — ' + esc(r.error) : ''}`
+    + `<span style="color:var(--faint)"> · job ${esc(r.job_id || '?')} · from ${esc(r.source)}</span></div>`).join('')
+    : '<div style="color:var(--faint)">No report received since the service started</div>';
+  paintList();
+}
+
+function useCell(used) {
+  return used.length
+    ? `<span class="use on" title="${esc(used.join('\n'))}">used by ${used.length} plan${used.length > 1 ? 's' : ''}</span>`
+    : '<span class="use">not used</span>';
+}
+
+function paintList() {
+  const rows = (V.setups || []).map(s =>
+    `<div class="r"><span class="nm">${esc(s.name)}</span>`
+    + `<span class="note"><input type="text" value="${esc(s.note)}" data-note="${esc(s.name)}"
+         placeholder="add a note" maxlength="120"></span>`
+    + useCell(s.used_by || [])
+    + `<button class="ghost" data-del="${esc(s.name)}" title="Remove from the list">✕</button></div>`);
+  // 計畫裡用到、清單裡沒有的:開跑前會被擋,在這裡講清楚、一鍵加回來
+  for (const o of V.orphans || []) {
+    const ok = NAME_RE.test(o.id);
+    rows.push(`<div class="r orphan"><span class="nm">${esc(o.id)}</span>`
+      + `<span class="note" style="font-size:11px;color:var(--fail)">used by a plan but not in this list — `
+      + `${ok ? 'those plans will not run' : 'not a valid name, change it in those plans'}</span>`
+      + useCell(o.used_by || [])
+      + (ok ? `<button data-readd="${esc(o.id)}">Add</button>` : '') + '</div>');
+  }
+  $('#list').innerHTML = rows.join('') || '<div class="empty">No setups yet — add the names used on the MCC</div>';
+}
+
+async function load() {
+  const r = await call('/acqua/api/settings');
+  if (r.ok) show(r); else $('#mcc-msg').textContent = r.error || 'Could not load the settings';
+}
+
+function say(el, text, ok) { el.textContent = text; el.className = 'msg ' + (ok ? 'ok' : 'bad'); }
+
+$('#btn-save').onclick = async () => {
+  const body = {host: $('#host').value.trim(), port: $('#port').value.trim()};
+  const tok = $('#token').value;
+  if (tok) body.token = tok;
+  const r = await call('/acqua/api/settings/mcc', 'POST', body);
+  if (!r.ok) return say($('#mcc-msg'), r.error || 'Save failed', false);
+  $('#token').value = '';
+  show(r);
+  say($('#mcc-msg'), r.mcc.host ? 'Saved — the next setup switch goes to this MCC.'
+                                : 'Saved — no address, setup switches are simulated.', true);
+};
+
+$('#btn-tokclear').onclick = async () => {
+  const r = await call('/acqua/api/settings/mcc', 'POST',
+                       {host: V.mcc.host, port: V.mcc.port, token: ''});
+  if (!r.ok) return say($('#mcc-msg'), r.error || 'Save failed', false);
+  show(r); say($('#mcc-msg'), 'Token removed.', true);
+};
+
+$('#btn-test').onclick = async () => {
+  say($('#mcc-msg'), 'Testing… (uses the saved address)', true);
+  const r = await call('/acqua/api/settings/mcc/test', 'POST', {});
+  say($('#mcc-msg'), r.detail || r.error || '?', !!r.reachable);
+};
+
+function checkName() {
+  const n = $('#new-name').value;
+  const bad = n && !NAME_RE.test(n);
+  $('#new-name').classList.toggle('bad', !!bad);
+  if (bad) say($('#add-msg'), /\s/.test(n) ? 'No spaces allowed' : 'Only letters, digits, _ and -', false);
+  else $('#add-msg').textContent = '';
+  return !bad && !!n;
+}
+$('#new-name').oninput = checkName;
+
+async function addSetup(name, note) {
+  const r = await call('/acqua/api/settings/setups', 'POST', {name, note});
+  if (!r.ok) { say($('#add-msg'), r.error || 'Could not add', false); return false; }
+  show(r); say($('#add-msg'), `Added ${name}.`, true);
+  return true;
+}
+$('#btn-add').onclick = async () => {
+  if (!checkName()) { if (!$('#new-name').value) say($('#add-msg'), 'Enter a name', false); return; }
+  if (await addSetup($('#new-name').value, $('#new-note').value)) {
+    $('#new-name').value = ''; $('#new-note').value = ''; $('#new-name').focus();
+  }
+};
+$('#new-note').onkeydown = $('#new-name').onkeydown = (e) => { if (e.key === 'Enter') $('#btn-add').click(); };
+
+$('#list').addEventListener('click', async (e) => {
+  const d = e.target.closest('[data-del]');
+  if (d) {
+    const name = d.dataset.del;
+    const s = (V.setups || []).find(x => x.name === name) || {};
+    const used = s.used_by || [];
+    if (!confirm(used.length
+        ? `${name} is used by ${used.length} plan(s):\n${used.join('\n')}\n\nThose plans will not run until it is added back. Remove it?`
+        : `Remove ${name} from the list?`)) return;
+    const r = await call('/acqua/api/settings/setups/' + encodeURIComponent(name), 'DELETE');
+    if (r.ok) show(r); else say($('#add-msg'), r.error || 'Could not remove', false);
+    return;
+  }
+  const a = e.target.closest('[data-readd]');
+  if (a) addSetup(a.dataset.readd, '');
+});
+// 備註:離開欄位就存
+$('#list').addEventListener('change', async (e) => {
+  const n = e.target.dataset.note;
+  if (n === undefined) return;
+  const r = await call('/acqua/api/settings/setups/' + encodeURIComponent(n), 'POST', {note: e.target.value});
+  if (r.ok) show(r); else say($('#add-msg'), r.error || 'Could not save the note', false);
+});
+
+load();
+// 回報與「被哪些計畫用到」會變;正在清單裡打備註時不重畫(會把游標弄丟)
+setInterval(() => {
+  if (!document.hidden && !document.activeElement.closest('#list')) load();
+}, 5000);
+</script>
+</body>
+</html>

@@ -76,8 +76,6 @@ copy config.example.json config.json
 | `ACQUA_DB_SERVER` | ⚠️ **機器名會不一樣**,格式 `機器名\ACQUADBSERVER` |
 | `ACQUA_DB_NAME` | ACQUA 資料庫名稱 |
 | `ACQUA_WEB_PORT` | 網頁 port(預設 5000) |
-| `ACQUA_SETUP_CONTROLLER` | 天車控制中心(MCC)位址,留空 = 模擬機構 |
-| `ACQUA_SETUP_CONTROLLER_TOKEN` | MCC 的 `API_TOKEN`,沒設就留空 |
 
 想改行為的話,`config.json` 裡常動的是 `target.measurement_object`(沒選 DUT 時的預設)、
 `run.result_comment`(預設批次名稱)、`report.output_dir`(報告暫存資料夾)。
@@ -221,14 +219,17 @@ EMEResult:
 
 ### 5.5 擺位與機構
 
-擺位只存在 MCC,這裡不存。測項要哪個擺位由**計畫上的切換點**決定(在計畫詳細頁編輯,
+擺位怎麼走只存在 MCC;這裡只有擺位**名稱**。測項要哪個擺位由**計畫上的切換點**決定(在計畫詳細頁編輯,
 見 `README.md`「擺位」)。新機器上:
 
-1. `.env` 填 `ACQUA_SETUP_CONTROLLER=http://<MCC 那台的區網 IP>:5001`;留空就是模擬機構。
-   MCC 有設 `API_TOKEN` 的話,`ACQUA_SETUP_CONTROLLER_TOKEN` 填同一個值。
-   換擺位時只送 `{setup_id}`,MCC 要先實作 `docs/MCC_MOTION_API.md`;
+1. 網頁側欄的 **⚙ 設定**:填 MCC 那台的區網 IP 與 port(預設 5001);留空就是模擬機構。
+   MCC 有設 `API_TOKEN` 的話 Token 填同一個值。按 **Test connection** 確認連得到。
+   再把擺位名稱加進清單(要跟 MCC 上的名稱一樣;規則:英文字母、數字、`_`、`-`,不能有空白)。
+   存在 `mcc_settings.json`,不進版控。
+   換擺位時送 `{setup_id, request_id, report_url}`,MCC 要先實作 `docs/MCC_MOTION_API.md`;
    在那之前可以用 `tools\fake_mcc.py` 當 MCC 測整條路
-2. 直接在 ACQUA 按執行**不會**換擺位(舊的 ACQUA 掛鉤已拿掉),要從網頁開跑
+2. MCC 在別台電腦、又要收 MCC 的回報時:`.env` 設 `ACQUA_WEB_HOST=0.0.0.0` 並重開服務
+3. 直接在 ACQUA 按執行**不會**換擺位(舊的 ACQUA 掛鉤已拿掉),要從網頁開跑
 
 ---
 
@@ -269,7 +270,7 @@ copy .env.example .env
 ```
 
 `.env` 只放「換一台機器就要改」的東西:後端、SQL Server 與資料庫、帳密、
-網頁位址與 port、報告暫存資料夾、**天車控制中心位址**(`ACQUA_SETUP_CONTROLLER`)。
+網頁位址與 port、報告暫存資料夾。天車控制中心(MCC)的位址改在網頁的 ⚙ 設定頁填。
 對應表在 `acqua/env.py` 的 `MAPPING`。行為設定(ACQUA 的視窗怎麼處理、哪些測項
 需人工、逾時)留在 `config.json`。
 

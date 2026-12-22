@@ -125,19 +125,23 @@ MCC 眼中一台裝置的狀態:
 
 ### 4.1 ACQUA Automation → MCC
 
-**只送擺位 ID**,MCC 決定怎麼走,我們每秒問一次進度。
+**只送擺位名稱**(⚙ 設定頁的清單,名稱 = `setup_id`),MCC 決定怎麼走,我們每秒問一次進度;
+MCC 走完回報給我們(目前只記錄)。MCC 的位址與 token 也在 ⚙ 設定頁。
 **完整約定在 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md)**。
 我們這邊(`HttpCrane`、`tools/fake_mcc.py`)已照它實作;**MCC 的 `mcc/routes/motion.py` 還是舊格式,要改**。
 
 | 用途 | 呼叫 | 備註 |
 |---|---|---|
-| 擺位清單 | `GET /api/room/setups` | 計畫詳細頁的下拉選單用 `{id, name, description, group, problems}` |
 | 預檢 | `POST /api/motion/check` `{setup_id}` | 只檢查不動。200 = 可以跑;否則回跟作業一樣的拒絕 |
-| 送出作業 | `POST /api/motion/jobs` `{setup_id}` | 回 `job_id` |
-| 查進度 | `GET /api/motion/jobs/<job_id>` | `state`:`queued` / `running` / `done` / `error` / `aborted` |
+| 送出作業 | `POST /api/motion/jobs` `{setup_id, request_id, report_url}` | 回 `job_id` |
+| 查進度 | `GET /api/motion/jobs/<job_id>` | `state`:`queued` / `running` / `done` / `error` / `aborted`(**以這個為準**) |
+| 連線測試 | `GET /api/health` | ⚙ 設定頁的 Test connection |
+| 回報(MCC → 我們) | `POST /acqua/api/mcc/report` `{request_id, job_id, setup_id, state, error}` | 目前只記進 `logs/mcc_reports.md` |
+
+擺位清單不再跟 MCC 要(以前的 `GET /api/room/setups`):使用者在 ⚙ 設定頁自己加名稱。
 
 被拒絕或作業失敗時,序列暫停讓人選 Retry / Skip / Stop。
-有設 `API_TOKEN` 的話,`.env` 填 `ACQUA_SETUP_CONTROLLER_TOKEN`。
+有設 `API_TOKEN` 的話,⚙ 設定頁的 Token 填同一個值(回報時 MCC 也要帶)。
 
 ### 4.2 MCC → Pi
 
@@ -174,7 +178,7 @@ MCC 不會自動歸位:Arduino 重開機(Pi 重開、重新部署、USB 重插)�
 | 這邊叫 | 那邊叫 | 對應方式 |
 |---|---|---|
 | 切換點 | 計畫測項上的 `setup: {id, name}` | 「從這一筆開始用這個擺位」 |
-| 擺位(setup) | MCC 的擺位,`GET /api/room/setups` | 用 **`id`** 對應。`name` 只顯示用,計畫裡存一份備查 |
+| 擺位(setup) | MCC 的擺位 | 用**名稱**對應(⚙ 設定頁的清單,名稱 = `setup_id`,大小寫不分)。MCC 要有同名的擺位 |
 | 裝置(device / pi) | MCC 的 `pi_id` = Pi 的 `PI_ID`(`pi-01` ~ `pi-07`) | 只在 MCC 與 Pi 之間;我們這邊不碰 |
 | 總成(HATS、喇叭台…) | Pi 回報的 `rig_name` | 目前沒有對應關係,可以拿來核對接線 |
 
@@ -189,7 +193,7 @@ MCC 不會自動歸位:Arduino 重開機(Pi 重開、重新部署、USB 重插)�
 | 3 | 🟡 移到 MCC | 軸 ↔ Pi 接線**還沒在現場核對**(MCC `room.json` 每列都標 GUESS) | 接錯台:動到別的機構 | 我們這邊已不存對照表(`crane.AXES` 已刪),只剩 MCC 一份 |
 | 4 | ✅ 不再適用 | 舊韌體的 `TM`(傾角)不會真的動 | — | 新韌體沒有傾角指令:`hats.head` 改成沒接線,不送給 MCC |
 | 5 | ✅ 已修 | 舊版移動逾時寫死 90 秒,Pi 預設 130 | 長距離移動被誤判失敗 | 每個指令的逾時交給 MCC(它本來就用 Pi 回報的值);我們只有整個換擺位的總逾時(`move_timeout_sec`,預設 900 秒) |
-| 6 | ✅ 已修 | 沒有帶 `API_TOKEN` | MCC 設了 token 之後全部 `401` | `.env` 填 `ACQUA_SETUP_CONTROLLER_TOKEN`,會送 `Authorization: Bearer` |
+| 6 | ✅ 已修 | 沒有帶 `API_TOKEN` | MCC 設了 token 之後全部 `401` | ⚙ 設定頁填 Token,會送 `Authorization: Bearer` |
 | 7 | ✅ MCC 處理 | 「校正 / 歸位」沒有對外 API | 過夜批次沒辦法在開跑前確保機構已歸位 | MCC 的移動作業會先把沒歸位過(或 Arduino 重開過)的軸歸位再移動。校正(`C`)仍要在 MCC 網頁手動做一次 |
 | 8 | 🟡 MCC | 有人在 MCC 網頁手動操作時,作業會被 `409` 拒絕 | 序列暫停,等人按 Retry | 由 MCC 決定:作業內遇到單台忙碌時要等一下再送,還是直接拒絕並寫清楚原因 |
 | 9 | ✅ 已移除 | 舊版解析位置查詢回應的方式跟韌體文件不同 | — | 不再查位置,這段程式已刪除 |
@@ -199,7 +203,7 @@ MCC 不會自動歸位:Arduino 重開機(Pi 重開、重新部署、USB 重插)�
 
 ![轉盤一直歸位](docs/diagrams/11_issue_homing.svg)
 
-> 目前 `.env` 的 `ACQUA_SETUP_CONTROLLER` 是空的,所以用的是 `MockCrane`(不發 HTTP,log 印出本來會送的內容)。
+> ⚙ 設定頁的 MCC IP 是空的時用 `MockCrane`(不發 HTTP,log 印出本來會送的內容)。
 > MCC 改成收 `{setup_id}` 之前,可以用 `tools/fake_mcc.py` 當 MCC 把整條路跑通。
 
 ---
@@ -220,8 +224,8 @@ ACQUA Automation 負責                  MCC 負責
 
 | 誰 | 狀態 |
 |---|---|
-| ACQUA Automation | ✅ `HttpCrane` 只送 `setup_id`;預檢、暫停、切換點編輯都完成;`tests/test_crane.py`、`tests/test_setupcoord.py` 全過 |
-| MCC | ⬜ `mcc/routes/motion.py` 要改成收 `{setup_id}`、加 `POST /api/motion/check`;`GET /api/room/setups` 已有 |
+| ACQUA Automation | ✅ `HttpCrane` 送 `setup_id`(+ `request_id`、`report_url`);⚙ 設定頁、預檢、暫停、切換點編輯、回報接收都完成;`tests/test_crane.py`、`tests/test_setupcoord.py`、`tests/test_mccsettings.py` 全過 |
+| MCC | ⬜ `mcc/routes/motion.py` 要改成收 `{setup_id}`(名稱,大小寫不分)、加 `POST /api/motion/check`、`GET /api/health`、走完打 `report_url` |
 | 測試用 | `tools/fake_mcc.py`:照新規格回應的假 MCC,可以單獨跑 |
 
 ---

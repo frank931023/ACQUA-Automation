@@ -1,21 +1,23 @@
 # -*- coding: utf-8 -*-
 """機構橋接 —— 「換到擺位 X」交給天車控制中心(MCC)。
 
-這一層只做三件事
+這一層只做四件事
 ────────────────
-    submit(setup_id)   叫 MCC 換到它存好的那個擺位
+    submit(setup_id)   叫 MCC 換到那個擺位(帶 request_id 與 report_url)
     busy() / job()     輪詢進度,直到 done / error / aborted
     check(setup_id)    開跑前問一次「這個擺位現在走得了嗎」,什麼都不動
+    ping()             ⚙ 設定頁的「Test connection」
 
-**這邊完全不碰位置。** 擺位存在 MCC(/api/room/setups),怎麼走、先動哪根、
-會不會撞、有沒有歸位、行程夠不夠,全部由 MCC 判斷 —— 它才知道每根軸在哪。
-這邊只送 id,MCC 做不到就回錯誤,我們照錯誤處理(暫停等人、或開跑前擋下)。
+**這邊完全不碰位置。** 擺位名稱在 ⚙ 設定頁(acqua/mccsettings.py),名稱就是
+setup_id;那個名稱對到哪些軸、怎麼走、先動哪根、會不會撞、有沒有歸位,
+全部由 MCC 判斷 —— 它才知道每根軸在哪。MCC 做不到就回錯誤,我們照錯誤處理
+(暫停等人、或開跑前擋下)。
 
 約定見 docs/MCC_MOTION_API.md。
 
 兩個實作
 ────────
-    MockCrane   沒設 ACQUA_SETUP_CONTROLLER 時用。**不發任何 HTTP**:把「本來會送
+    MockCrane   ⚙ 設定頁沒填 MCC 位址時用。**不發任何 HTTP**:把「本來會送
                 的請求」印在 log 裡,停幾秒假裝在走,然後回 done。
     HttpCrane   真的打 MCC。
 """
@@ -28,13 +30,21 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-#: 沒接 MCC 時,Plan 詳細頁能挑的擺位。id 一看就知道是假的,
-#: 真的 MCC 不會有這種 id —— 接上 MCC 之後,存著這些 id 的切換點會在開跑前被擋下。
-MOCK_SETUPS = [
-    {"id": "mock-a", "name": "mock-A", "description": "Simulated setup (no MCC configured)"},
-    {"id": "mock-b", "name": "mock-B", "description": "Simulated setup (no MCC configured)"},
-    {"id": "mock-c", "name": "mock-C", "description": "Simulated setup (no MCC configured)"},
-]
+
+def local_address_toward(host: str, port: int = 80) -> str:
+    """這台電腦「往 host 那邊」用的是哪個 IP —— MCC 回報時要打的位址。
+
+    UDP connect 不會真的送封包,只是讓作業系統挑好路由與來源位址。
+    挑不出來(沒網路、host 不合法)回空字串。
+    """
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((host, int(port or 80)))
+        return s.getsockname()[0]
+    except OSError:
+        return ""
+    finally:
+        s.close()
 
 
 class CraneBridge:
@@ -42,10 +52,12 @@ class CraneBridge:
 
     kind = "unknown"
 
-    def __init__(self, log=None):
+    def __init__(self, log=None, report_url=None):
         self._lock = threading.RLock()
         self._job = None
         self._log = log or (lambda text, level="info": None)
+        #: () -> str。MCC 走完要回報的網址;空字串 = 不附(見 docs §5)
+        self._report_url = report_url or (lambda: "")
 
     # ── 子類要實作 ──────────────────────────────────
     def _start(self, job: dict):
@@ -59,9 +71,17 @@ class CraneBridge:
         """(ok, 錯誤訊息)。什麼都不動。"""
         raise NotImplementedError
 
-    def list_setups(self) -> list:
-        """[{id, name, description, problems}]。連不上丟 RuntimeError。"""
+    def ping(self) -> tuple:
+        """(ok, 說明)。只問 MCC 在不在,什麼都不動。"""
         raise NotImplementedError
+
+    def payload(self, job: dict) -> dict:
+        """POST /api/motion/jobs 的 body。setup_id 就是 ⚙ 設定頁的擺位名稱。"""
+        body = {"setup_id": job["setup_id"], "request_id": job["id"]}
+        url = self._report_url()
+        if url:
+            body["report_url"] = url
+        return body
 
     # ── 對外 ────────────────────────────────────────
     def submit(self, setup_id: str, label: str = "") -> dict:
@@ -114,13 +134,13 @@ class MockCrane(CraneBridge):
 
     kind = "mock"
 
-    def __init__(self, log=None, seconds: float = 3.0):
-        super().__init__(log)
+    def __init__(self, log=None, seconds: float = 3.0, report_url=None):
+        super().__init__(log, report_url)
         self.seconds = float(seconds)
 
     def _start(self, job):
-        self._log("    [mock MCC] POST /api/motion/jobs %s  (not sent — no MCC configured)"
-                  % json.dumps({"setup_id": job["setup_id"]}))
+        self._log("    [mock MCC] POST /api/motion/jobs %s  (not sent — no MCC address in ⚙ Settings)"
+                  % json.dumps(self.payload(job), ensure_ascii=False))
         threading.Thread(target=self._run, args=(job,), daemon=True,
                          name="crane-mock").start()
 
@@ -132,8 +152,8 @@ class MockCrane(CraneBridge):
     def check(self, setup_id):
         return True, None
 
-    def list_setups(self):
-        return [dict(s, problems=[]) for s in MOCK_SETUPS]
+    def ping(self):
+        return False, "No MCC address set - setup switches are simulated"
 
 
 # ══════════════════════════════════════════════════════════
@@ -143,10 +163,10 @@ class MockCrane(CraneBridge):
 class HttpCrane(CraneBridge):
     """把擺位 id 交給 MCC,輪詢到結束。
 
-        POST /api/motion/jobs        {setup_id}   -> 202 {job_id}
+        POST /api/motion/jobs   {setup_id, request_id, report_url?} -> 202 {job_id}
         GET  /api/motion/jobs/<id>                -> {job: {state, error, ...}}
-        POST /api/motion/check       {setup_id}   -> 200,或作業會收到的同一個拒絕
-        GET  /api/room/setups                     -> {setups: [...]}
+        POST /api/motion/check  {setup_id}        -> 200,或作業會收到的同一個拒絕
+        GET  /api/health                          -> 200(⚙ 設定頁的 Test connection)
     """
 
     kind = "http"
@@ -154,8 +174,8 @@ class HttpCrane(CraneBridge):
     #: 作業進行中,多久問一次 MCC
     poll_seconds = 1.0
 
-    def __init__(self, base_url: str, token: str = "", log=None):
-        super().__init__(log)
+    def __init__(self, base_url: str, token: str = "", log=None, report_url=None):
+        super().__init__(log, report_url)
         self.base = base_url.rstrip("/")
         self.token = (token or "").strip()
         self._remote_id = None
@@ -197,8 +217,7 @@ class HttpCrane(CraneBridge):
 
     # ── 送出 / 追蹤 ─────────────────────────────────
     def _start(self, job):
-        code, body = self._call("POST", "/api/motion/jobs",
-                                {"setup_id": job["setup_id"]})
+        code, body = self._call("POST", "/api/motion/jobs", self.payload(job))
         job_id = (body or {}).get("job_id")
         if code >= 400 or not job_id:
             raise RuntimeError("Controller refused the setup (%s)" % self._reason(code, body))
@@ -245,32 +264,25 @@ class HttpCrane(CraneBridge):
             return True, None
         return False, self._reason(code, body)
 
-    def list_setups(self):
-        code, body = self._call("GET", "/api/room/setups")
-        if code >= 400:
-            raise RuntimeError("Controller could not list its setups (%s)"
-                               % self._reason(code, body))
-        out = []
-        for s in (body or {}).get("setups") or []:
-            if not isinstance(s, dict) or not s.get("id"):
-                continue
-            out.append({"id": str(s["id"]), "name": str(s.get("name") or s["id"]),
-                        "description": str(s.get("description") or ""),
-                        "group": str(s.get("group") or ""),
-                        "problems": list(s.get("problems") or [])})
-        return out
+    def ping(self):
+        try:
+            code, body = self._call("GET", "/api/health", timeout=5)
+        except RuntimeError as exc:
+            return False, str(exc)
+        if code == 200:
+            return True, "MCC answered (HTTP 200)"
+        if code == 404:
+            return False, "Something answered at this address but has no /api/health - is it the MCC?"
+        return False, self._reason(code, body)
 
 
-def make_crane(base_url: str = "", token: str = "", log=None) -> CraneBridge:
-    """位址有設就交給 MCC,沒設就用模擬。
-
-    位址從 config 的 setup_controller.url 來(由 .env 的 ACQUA_SETUP_CONTROLLER
-    覆寫),token 從 setup_controller.token(ACQUA_SETUP_CONTROLLER_TOKEN)。
+def make_crane(base_url: str = "", token: str = "", log=None, report_url=None) -> CraneBridge:
+    """位址有設就交給 MCC,沒設就用模擬。位址與 token 來自 ⚙ 設定頁(mcc_settings.json)。
 
     預設是模擬,而不是「試著連、連不到再退回」—— 連不到的時候要吵,
     不要安靜地變成假的。要接真機就明確設定位址。
     """
     url = (base_url or "").strip()
     if not url:
-        return MockCrane(log)
-    return HttpCrane(url, token, log)
+        return MockCrane(log, report_url=report_url)
+    return HttpCrane(url, token, log, report_url=report_url)

@@ -36,21 +36,26 @@ cd "ACQUA Automation"
 |---|---|
 | `/` | 入口 |
 | `/acqua/` | 連線、開專案、填 DUT 屬性、勾測項、放擺位切換點 → **存成計畫**(這一頁不執行) |
-| `/acqua/plans` | 計畫:編輯 DUT 屬性與切換點;把計畫接成序列 → **執行**、Word 報告、紀錄、CSV |
+| `/acqua/plans` | 計畫:編輯切換點與硬體設定;把計畫接成序列 → **執行**、Word 報告、紀錄、CSV |
+| `/acqua/settings` | ⚙ 設定(側欄的齒輪):MCC 的 IP / port / token、擺位名稱清單、MCC 回報 |
 
-擺位(setup)只在 MCC 建立與管理,這裡只挑 MCC 上已有的擺位 ID。
+擺位(setup)實際怎麼走由 MCC 管;這裡只有**名稱**(⚙ 設定頁自己加),跑到切換點時把名稱送給 MCC。
+
+測試執行頁只有兩欄(設定・測項),沒有日誌欄:這一頁自己的提示(存好了、勾了幾筆、出錯)
+從右下角浮出、幾秒後自己消失;執行時的細節在序列頁的執行視窗裡看。
 
 ---
 
 ## 上手:三步驟
 
 ```
+⓪ ⚙ 設定頁 /acqua/settings  填 MCC 的 IP(留空 = 模擬)→ 加擺位名稱(例:RR_2m3)——只要做一次
 ① 測試執行頁 /acqua/      連線 → 開專案 → 選 DUT → 載入測項
-                          → 「DUT properties  Set…」填精靈的答案 → Apply(自動勾好這台受測物要跑的)
+                          → 在標 wizard 的測項上按「…」填精靈的答案 → Apply(自動勾好這台受測物要跑的)
                           → Save as plan
                           (要換擺位的那一筆按「⇄」也可以在這裡放切換點)
-② 序列頁 /acqua/plans     計畫的 Edit → ① DUT 屬性(可再改)
-                                      → ② 找到那一筆(輸入 SMD 編號或名稱),按「⇄ setup」
+② 序列頁 /acqua/plans     計畫的 Edit → 找到那一筆(輸入 SMD 編號或名稱),按「⇄ setup」
+                                      → 資料夾標題的「🔌 hardware」選硬體設定(需要的話)
 ③ 序列頁                  Add 進序列 → 每一步選 DUT / 麥克風供電 / Word 報告 → ▶ Run
 ```
 
@@ -126,7 +131,8 @@ Conference3 54 dB 播放方式、Ultrasound 音量模式。
 3. 精靈測項本身不跑 —— 答案已經寫進去了
 
 沒填 DUT 屬性的計畫(舊計畫都是)不動 ACQUA 的變數,卡片上會標
-「DUT properties not set」。
+「DUT properties not set」。DUT 屬性在**存計畫時**決定(測試執行頁),計畫編輯器不再改它
+(2026-12-23 拿掉);要換就在測試執行頁重填、重存計畫。
 
 ### 擺位切換點
 
@@ -136,8 +142,11 @@ Conference3 54 dB 播放方式、Ultrasound 音量模式。
 - 測試執行頁:每一列的「⇄」,Save as plan 會一起存進計畫。
   掛在沒勾的那一筆上時,往下移到下一筆有勾的(標籤變黃色,滑鼠移上去會講)
 
+下拉選單只列 **⚙ 設定頁的擺位名稱**;清單是空的時候會帶你去設定頁加。
+
 放好之後標籤就**標在那一筆上**:「↓ 擺位名 ✕」,意思是這一筆和它下面的全部都用這個擺位,
-直到下一個切換點;管到的範圍左邊有一條色帶。畫面上的編號一律是 ACQUA 的 SMD 編號
+直到下一個切換點;管到的範圍左邊有一條色帶。每一段依序輪流用綠 / 紫 / 藍
+(`_ui.html` 的 `.sw0/1/2`),相鄰兩段一定不同色。名稱不在清單裡的標籤是紅色,那個計畫開跑前會被擋下。畫面上的編號一律是 ACQUA 的 SMD 編號
 (跟 ACQUA 的「SMD編號」欄相同),不顯示資料庫內部 id。
 
 > 以前只能放在資料夾交界(怕拆開「錄音 → 分析」)。2026-12-21 依使用者要求拿掉 ——
@@ -308,7 +317,9 @@ acqua/
   scriptwiz.py         ⭐ 腳本測項的原始碼(資料庫):會不會開視窗、精靈的題目、按 OK 寫什麼(照 HSL)
   wizard.py            DUT 屬性表單(讀得到的精靈 + 條件式反推補洞);→ ACQUA 變數的規則(dut_writes)
   testplans.py         計畫的本地儲存(plans/*.json)
-  crane.py             ⭐ 機構橋接:只送擺位 ID 給 MCC;沒設 MCC 時假裝送出(mock)
+  crane.py             ⭐ 機構橋接:送擺位名稱(setup_id)給 MCC;沒填 MCC 位址時假裝送出(mock)
+  mccsettings.py       ⚙ 設定頁:MCC 位址 / token、擺位名稱清單與命名規則(mcc_settings.json)
+  mccreport.py         MCC 回報(POST /acqua/api/mcc/report)→ logs/mcc_reports.md
   setupcoord.py        ⭐ 擺位協調:切換點 -> MCC 作業、等到位、失敗時暫停(Retry/Skip/Stop)
   hwplan.py            硬體設定以 MMD 為單位:哪個資料夾用哪組、繼承、哪幾筆前面要切
   labcore.py           ⭐ labCORE 麥克風供電:ACQUA 不管這塊,只能我們管
@@ -323,8 +334,9 @@ templates/
   _nav.html            側邊欄 + 抽屜(含「清除殘留」)
   _gate.html           開頁前的就緒檢查
   _dutprops.html       ⭐ DUT 屬性編輯器(兩頁共用;一個 values 模型,切換精靈不丟答案)
-  index.html           測試執行:挑測項、DUT 屬性、存成計畫、單次執行
-  plans.html           計畫編輯器(DUT 屬性 + 擺位切換點)與執行序列
+  index.html           測試執行:挑測項、DUT 屬性(精靈測項的「…」)、擺位切換點、存成計畫
+  plans.html           計畫編輯器(擺位切換點 + 硬體設定)與執行序列
+  settings.html        ⚙ 設定:MCC 位址、擺位名稱、MCC 回報
   home.html            入口
 tools/
   check_context.py     上下文一致性檢查
@@ -341,7 +353,8 @@ tools/
   preflight.py         啟動前自檢
   survey.py            跨資料庫的假設盤點
 tests/                 pytest 單元測試(不用 ACQUA、不用 MCC)
-  test_crane.py        HttpCrane 對假 MCC、MockCrane
+  test_crane.py        HttpCrane 對假 MCC(送出的 body、回報 report_url、連線測試)、MockCrane
+  test_mccsettings.py  擺位命名規則、MCC 位址解析、token 保留/清除、回報驗證與 md 表格
   test_setupcoord.py   切換點存取、資料夾交界、Retry/Skip/Stop、預檢
   test_hwplan.py       硬體設定:繼承、只在不同時切、ACQUA 自己指定的不切、切不到就標記、跑完切回
   test_condeval.py     條件式語意(Relation 6/7 以測項標題校準)
@@ -370,22 +383,39 @@ SQL 不同:`raw_query()` 自己確保呼叫端執行緒有 COM(ADO 也是 COM),
 
 ---
 
-### 擺位:這裡只送 ID,其他都是 MCC 的事
+### 擺位:這裡只送名稱,其他都是 MCC 的事
 
-擺位在 MCC 建立。這裡**不碰任何位置**:沒有座標、沒有韌體數值、不管歸位與避撞。
-換擺位時只送 `{"setup_id": "..."}`,MCC 決定怎麼走,做不了就回錯誤、不動。
-API 見 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md)。
+這裡**不碰任何位置**:沒有座標、沒有韌體數值、不管歸位與避撞。⚙ 設定頁只存兩樣東西:
+MCC 在哪裡(IP / port / token),以及擺位**名稱**清單。名稱就是送給 MCC 的 `setup_id`,
+MCC 那邊要有同名的擺位。API(兩個方向)見 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md)。
+
+| 方向 | 什麼時候 | 內容 |
+|---|---|---|
+| → MCC `POST /api/motion/check` | 按 Run 之後、開始之前,每個用到的擺位 | `{setup_id}` |
+| → MCC `POST /api/motion/jobs` | 跑到切換點 | `{setup_id, request_id, report_url}` |
+| → MCC `GET /api/motion/jobs/<id>` | 每秒,直到 done / error / aborted | —(**這個結果決定到位沒有**) |
+| → MCC `GET /api/health` | ⚙ 設定頁的 Test connection | — |
+| MCC → `POST /acqua/api/mcc/report` | MCC 走完 | `{request_id, job_id, setup_id, state, error}` → **目前只記進 `logs/mcc_reports.md`** |
+
+**擺位名稱規則**:英文字母、數字、`_`、`-`;1–32 字;字母或數字開頭;不能有空白、其他符號、
+全形字或中文;大小寫不分(`RR_2m3` = `rr_2M3`,清單裡不能重複)。理由:名稱會原封不動
+出現在 JSON、網址、MCC 指令與 log 裡,這樣兩邊不會因為跳脫、編碼或看不見的空白對不上。
+規則在 `acqua/mccsettings.py`(網頁先擋、伺服器再檢查一次)。
+
+⚠️ 服務預設只聽 `127.0.0.1`,別台的 MCC 打不到回報網址。要收回報就在 `.env` 設
+`ACQUA_WEB_HOST=0.0.0.0` 並重開(網頁也會變成區網都連得到)。⚙ 設定頁會提醒。
 
 **切換點存在計畫的測項上**(`items[i].setup = {id, name}`),意思是「從這一筆開始用這個擺位」:
 
-- 只能放在資料夾(path)的交界 —— 同一個資料夾裡常是「錄音 → 分析」,不能切一半。
+- 任何一筆都能放(2026-12-21 起;以前只能放資料夾交界)。
 - 不會自動重排測項順序。
 - 序列第一步沒有切換點時,就在目前位置量(或上一步結束時的位置)。
 - 有切換點的那一筆在 ACQUA 專案裡對不上時,切換點往下移到下一筆對得上的測項。
 - 重新存計畫時,切換點會照 (row_id, 標題) 帶到新的測項清單。
 
-**按下 Run 之後、真的開始之前**,序列裡每個用到的擺位都會問一次 MCC
-`POST /api/motion/check`。有任何一個不過就不讓跑,畫面列出原因。
+**按下 Run 之後、真的開始之前**,序列裡每個用到的擺位:不在 ⚙ 清單裡的直接判定不行
+(被刪掉、或 2026-12-23 以前的 `mock-a`…;設定頁會列出來、按 Add 加回),
+在清單裡的問一次 MCC `POST /api/motion/check`。有任何一個不過就不讓跑,畫面列出原因。
 
 **跑到一半換擺位失敗**(被拒、error、逾時)時,序列暫停,讓人選:
 
@@ -395,7 +425,7 @@ API 見 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md)。
 | Skip | 不換了,這一段在目前位置量,每一筆記成「擺位未套用」 |
 | Stop | 中止整個序列 |
 
-沒設 `ACQUA_SETUP_CONTROLLER` 時用 mock:不發 HTTP,log 印出本來會送的內容,假裝 3 秒走完。
+⚙ 設定頁的 MCC IP 留空時用 mock:不發 HTTP,log 印出本來會送的內容,假裝 3 秒走完。
 
 ### 擺位沒套用到時,警告要活到最後
 
@@ -462,7 +492,8 @@ API 見 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md)。
 | Standards 群組不能執行 | ACQUA 回「This is a standard. It cannot be modified」。要先在 ACQUA 裡複製成實際專案 |
 | `UserReaction` 無效 | pywin32 的 ByRef 出參送不回 ACQUA,所以 REDO/CANCEL 那條路是死的 |
 | 中斷後不能續跑 | `runs/current.json` 有記錄,但續跑邏輯還沒做 |
-| 機構預設是 mock | `.env` 沒設 `ACQUA_SETUP_CONTROLLER` 時不發 HTTP,只在 log 印出本來會送的內容(`crane.py`)。設了就走 `HttpCrane` 打 MCC,但 MCC 還要改成收 `{setup_id}` |
+| 機構預設是 mock | ⚙ 設定頁沒填 MCC IP 時不發 HTTP,只在 log 印出本來會送的內容(`crane.py`)。填了就走 `HttpCrane` 打 MCC,但 MCC 還要改成收 `{setup_id}`、加 `/api/motion/check`、走完打 `report_url` |
+| MCC 回報只記錄 | `POST /acqua/api/mcc/report` 收到的只寫進 `logs/mcc_reports.md`;到位沒有仍以輪詢為準 |
 | 直接在 ACQUA 按開始不會換擺位 | 擺位只在從網頁開跑時切換 |
 | 條件式的數值比較未驗證 | `Relation` 2/3/4 的語意是推的,`condeval.py` 有標出來 |
 | 預測不是 ACQUA 本身 | 精靈「寫什麼」是照抄的(準);「條件擋不擋」是我們照條件式自己算的(Relation / Action 的語意從資料反推,用測項標題當標準答案校準;Relation 6 / 7 在 2026-12-22 發現寫反、已用五個資料庫 776 筆對過改正;「上層先決定」也是推的)。算錯時的後果有兜底:ACQUA 開「No measurements started…」→ 監看器按掉、這筆記成沒結果、整批繼續 |
@@ -610,15 +641,17 @@ ACQUA 照樣回報 `PASS`,資料卻是廢的。更危險的是載入 `Teams_cham
 
 - **`config.json`:行為設定**,每台機器都一樣。新機器直接 `copy config.example.json config.json`,
   兩份內容一樣,只差資料庫位址。
-- **`.env`:這台機器的事實**(資料庫位址、帳密、port、機構控制器位址),會蓋過 `config.json`
+- **`.env`:這台機器的事實**(資料庫位址、帳密、port),會蓋過 `config.json`
   的同名欄位。對應表在 `acqua/env.py` 的 `MAPPING`。
+- **`mcc_settings.json`:⚙ 設定頁存的**(MCC 位址、token、擺位名稱)。在網頁改,改完立刻生效;
+  含 token,不進版控。
 
 | `config.json` 區塊 | 用途 |
 |---|---|
 | `database` | 預設資料庫(通常留空,由 `.env` 提供) |
 | `target` | 網頁沒選 DUT 時的預設量測物件 |
 | `run` | `use_mmd_settings`、單筆逾時 `item_timeout_sec`、預設批次名稱 `result_comment` |
-| `setup_controller` | 換擺位最長等多久(位址放 `.env`) |
+| `setup_controller` | 換擺位最長等多久(MCC 位址在 ⚙ 設定頁) |
 | `report` | 報告暫存資料夾、報告選取方式 |
 | `metadata` | 開跑時寫進量測物件的欄位 |
 | `blocking_windows` | 量測中 ACQUA 開的視窗怎麼處理(按 OK / 關掉 / 問人),見「視窗監看器」 |

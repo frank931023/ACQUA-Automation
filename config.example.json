@@ -22,7 +22,7 @@
   },
   "setup_controller": {
     "move_timeout_sec": 900,
-    "_note": "換擺位時最長等機構多久。MCC 的位址與 token 放 .env 的 ACQUA_SETUP_CONTROLLER / ACQUA_SETUP_CONTROLLER_TOKEN(位址留空 = 模擬)。"
+    "_note": "換擺位時最長等機構多久。MCC 的位址、token 與擺位名稱在網頁的 ⚙ 設定頁(存在 mcc_settings.json;位址留空 = 模擬)。"
   },
   "report": {
     "output_dir": "reports",

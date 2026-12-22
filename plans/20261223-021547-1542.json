@@ -1,0 +1,48 @@
+{
+  "id": "20261223-021547-1542",
+  "created": "2026-12-23T02:15:47",
+  "title": "nonono",
+  "description": "nononononononononononono666",
+  "updated": "2026-12-23T02:15:47",
+  "items": [
+    {
+      "row_id": 3579,
+      "title": "Info: MS Teams Information",
+      "path": "MS Teams v5 Rev05 SP2 - Speakerphone / V5_Personal Space and Shared Space Devices - Desk Phone, Speakerphone / Information and preparation",
+      "occ": 0,
+      "sig": "c41d05c3",
+      "smd_type": 34,
+      "number": 1
+    },
+    {
+      "row_id": 3580,
+      "title": "Info: Setting up the RME soundcard for MS Teams testing",
+      "path": "MS Teams v5 Rev05 SP2 - Speakerphone / V5_Personal Space and Shared Space Devices - Desk Phone, Speakerphone / Information and preparation",
+      "occ": 0,
+      "sig": "b8516da5",
+      "smd_type": 34,
+      "number": 2
+    },
+    {
+      "row_id": 3581,
+      "title": "Info: Setting up the Reference (REF) PC - MS Teams",
+      "path": "MS Teams v5 Rev05 SP2 - Speakerphone / V5_Personal Space and Shared Space Devices - Desk Phone, Speakerphone / Information and preparation",
+      "occ": 0,
+      "sig": "8863a62f",
+      "smd_type": 34,
+      "number": 3
+    }
+  ],
+  "count": 3,
+  "variables": {},
+  "source": {
+    "server": "AUTOMATION_ACQU\\ACQUADBSERVER",
+    "database": "51_MS_Teams_Rev05_SP2",
+    "group": "MS Teams v5 Rev05 SP2 - Speakerphone",
+    "project": "MS Teams v5 Rev05 SP2 - Speakerphone",
+    "measurement_object": "New Measurement Object",
+    "ctx": "AUTOMATION_ACQU\\ACQUADBSERVER|51_MS_Teams_Rev05_SP2|6",
+    "tree_fingerprint": "c081e41e7a9575c8:1151"
+  },
+  "manual_excluded": []
+}

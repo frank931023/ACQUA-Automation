@@ -40,9 +40,7 @@ MAPPING = {
     "ACQUA_WEB_HOST":         ("web", "host"),
     "ACQUA_WEB_PORT":         ("web", "port"),
     "ACQUA_REPORT_DIR":       ("report", "output_dir"),
-    # 天車控制中心的位址與 token。位址空的 = 模擬機構(見 acqua/crane.py)
-    "ACQUA_SETUP_CONTROLLER":       ("setup_controller", "url"),
-    "ACQUA_SETUP_CONTROLLER_TOKEN": ("setup_controller", "token"),
+    # 天車控制中心(MCC)的位址與 token 不在這裡 —— 在網頁的 ⚙ 設定頁(acqua/mccsettings.py)
 }
 
 #: 這幾個要轉型,不然 port 會變成字串、旗標會變成 "0" 這種永遠為真的東西

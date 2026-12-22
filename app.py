@@ -23,8 +23,10 @@ from flask import (Blueprint, Flask, Response, jsonify, render_template,
 
 from acqua.labcore import PAIR_LABELS as MIC_PAIR_LABELS
 from acqua import env as env_settings
-from acqua.crane import make_crane
+from acqua.crane import local_address_toward, make_crane
 from acqua.context import project_id_of
+from acqua.mccreport import MccReports
+from acqua.mccsettings import NAME_RULE, MccSettings
 from acqua.prefs import Prefs
 from acqua.runlog import RunLog
 from acqua.setupcoord import SetupCoordinator, switches_for_run
@@ -49,11 +51,16 @@ config = {}
 # 測試計畫存在本地 plans/ 資料夾,不寫回 ACQUA 資料庫
 plans = TestPlans(BASE_DIR)
 prefs = Prefs(BASE_DIR)
-# 擺位存在天車控制中心(MCC),這邊不存。Plan 裡的切換點只記 MCC 的擺位 id,
-# 見 acqua/setupcoord.py。
-#: 機構橋接。真正的位址在讀完設定之後才知道,所以這裡先放 None,
-#: 由 main() 建起來。import 時就連線會讓 `python -c "import app"` 也去打網路。
+# ⚙ 設定頁:MCC 位址與擺位名稱清單(名稱 = 送給 MCC 的 setup_id)。
+# 擺位實際對到哪些軸、怎麼走,只有 MCC 知道 —— 見 acqua/setupcoord.py。
+mcc_settings = MccSettings(BASE_DIR)
+#: MCC 送回來的回報(先只記進 logs/mcc_reports.md,見 acqua/mccreport.py)
+mcc_reports = MccReports(BASE_DIR)
+#: 機構橋接。由 main() 建起來(import 時就連線會讓 `python -c "import app"`
+#: 也去打網路);⚙ 設定頁改了 MCC 位址就重建(_rebuild_bridge)。
 bridge = None
+#: 這個服務自己的 port —— 組 MCC 回報網址用。main() 讀完設定才知道。
+_web = {"port": 5000, "host": "127.0.0.1"}
 #: 擺位協調:Plan 的切換點 -> 叫 MCC 換擺位。橋接與逾時在 main() 接上。
 setup_coord = SetupCoordinator(state)
 
@@ -145,11 +152,11 @@ def index():
     return render_template("index.html", config=config)
 
 
-# ── 擺位(全部在 MCC)────────────────────────────
+# ── 擺位 ─────────────────────────────────────────
 #
-# 這邊不存擺位、不看位置。三支 API 都只是把話轉給 MCC:
-#   /api/setups            Plan 詳細頁放切換點時,從 MCC 的擺位清單挑
-#   /api/setup-preflight   按下 Run 時,序列用到的每個擺位都問 MCC 一次
+# 這邊只有擺位**名稱**(⚙ 設定頁),不看位置 —— 名稱對到哪些軸由 MCC 決定:
+#   /api/setups            放切換點時的下拉選單(⚙ 設定頁的清單)
+#   /api/setup-preflight   按下 Run 時,序列用到的每個擺位:在清單裡嗎?再問 MCC 一次
 #   /api/setup-hold        換擺位失敗、序列停住時,網頁按 Retry / Skip
 def _no_bridge():
     """bridge 是 main() 建的(位址要等 config 讀完才知道)。
@@ -165,16 +172,33 @@ def _no_bridge():
 
 @acqua_bp.route("/api/setups")
 def api_setups():
-    """[*] MCC 存好的擺位(沒接 MCC 時是內建的 mock-A/B/C)。
+    """[*] ⚙ 設定頁的擺位名稱清單 —— 放切換點時的下拉選單只列這些。
 
-    不排 COM 佇列 —— 量測正在跑的時候也要能編輯下一個 Plan。
+    id 跟 name 一樣(名稱就是送給 MCC 的 setup_id)。不排 COM 佇列 ——
+    量測正在跑的時候也要能編輯下一個 Plan。
     """
-    if bridge is None:
-        return _no_bridge()
-    try:
-        return jsonify(ok=True, setups=bridge.list_setups(), kind=bridge.kind)
-    except RuntimeError as exc:
-        return jsonify(ok=False, error=str(exc), kind=bridge.kind), 502
+    return jsonify(ok=True, kind=bridge.kind if bridge else None,
+                   setups=[{"id": x["name"], "name": x["name"], "note": x["note"]}
+                           for x in mcc_settings.setups()])
+
+
+def _report_url() -> str:
+    """MCC 走完要打的回報網址:這台電腦「往 MCC 那邊」的 IP + 本服務的 port。"""
+    m = mcc_settings.load()["mcc"]
+    if not m["host"]:
+        return ""
+    ip = local_address_toward(m["host"], m["port"])
+    return "http://%s:%d/acqua/api/mcc/report" % (ip, _web["port"]) if ip else ""
+
+
+def _rebuild_bridge():
+    """照 ⚙ 設定頁現在的 MCC 位址建橋接(空的 = 模擬)。啟動時與存設定後呼叫。"""
+    global bridge
+    bridge = make_crane(mcc_settings.base_url(), mcc_settings.token(),
+                        log=state.log, report_url=_report_url)
+    setup_coord.bridge = bridge
+    state.set(crane_kind=bridge.kind)
+    return bridge
 
 
 @acqua_bp.route("/api/setup-preflight", methods=["POST"])
@@ -208,7 +232,17 @@ def api_setup_preflight():
             title = plan.get("title") or pid
             if title not in wanted[sid]["used_by"]:
                 wanted[sid]["used_by"].append(title)
-    results = setup_coord.preflight([wanted[k] for k in order])
+    # 先看 ⚙ 設定頁的清單:不在清單裡的(被刪掉、或舊計畫的 mock-a…)不用問 MCC 就不行
+    local_bad, ask = [], []
+    for k in order:
+        hit = mcc_settings.find(k)
+        if hit is None:
+            local_bad.append(dict(wanted[k], ok=False,
+                                  error="Not in the setup list - add it in ⚙ Settings, "
+                                        "or pick another setup in the plan"))
+        else:
+            ask.append(dict(wanted[k], id=hit["name"], name=hit["name"]))
+    results = local_bad + setup_coord.preflight(ask)
     ok = all(r["ok"] for r in results)
     if results:
         state.log("開跑前檢查擺位:%d 個,%s" % (
@@ -235,6 +269,118 @@ def api_setup_hold():
     state.log("    → " + ("Retry:再送一次" if action == "retry"
                            else "Skip:這一段在目前位置量"))
     return jsonify(ok=True)
+
+
+# ── ⚙ 設定頁:MCC 位址、擺位名稱、MCC 回報 ─────────────
+@acqua_bp.route("/settings")
+def settings_page():
+    """[*] ⚙ 設定頁。"""
+    return render_template("settings.html")
+
+
+def _settings_view():
+    """設定頁要的一切。token 不回傳,只講有沒有設。"""
+    d = mcc_settings.load()
+    used = {}                                   # 小寫名稱 → {id: 計畫裡的寫法, used_by: [計畫]}
+    for p in plans.list():
+        full = plans.load(p["id"]) or {}
+        for it in full.get("items") or []:
+            sw = it.get("setup") if isinstance(it, dict) else None
+            if isinstance(sw, dict) and sw.get("id"):
+                # 舊計畫存的 id 可能是 mock-a、name 是 mock-A —— 名稱才是使用者看到的寫法
+                shown = str(sw.get("name") or sw["id"])
+                u = used.setdefault(str(sw["id"]).lower(), {"id": shown, "used_by": []})
+                if full.get("title") not in u["used_by"]:
+                    u["used_by"].append(full.get("title"))
+    known = {x["name"].lower() for x in d["setups"]}
+    return {"mcc": {"host": d["mcc"]["host"], "port": d["mcc"]["port"],
+                    "has_token": bool(d["mcc"]["token"])},
+            "kind": bridge.kind if bridge else None,
+            "setups": [dict(x, used_by=(used.get(x["name"].lower()) or {}).get("used_by", []))
+                       for x in d["setups"]],
+            # 計畫裡用到、清單裡卻沒有的(舊計畫的 mock-a、被刪掉的)
+            "orphans": sorted((u for k, u in used.items() if k not in known),
+                              key=lambda x: x["id"].lower()),
+            "name_rule": NAME_RULE,
+            "report_url": _report_url(),
+            "listens_local_only": _web["host"] in ("127.0.0.1", "localhost", "::1"),
+            "reports": mcc_reports.recent()[:20],
+            "reports_file": os.path.relpath(mcc_reports.path, BASE_DIR)}
+
+
+@acqua_bp.route("/api/settings")
+def api_settings():
+    return jsonify(ok=True, **_settings_view())
+
+
+@acqua_bp.route("/api/settings/mcc", methods=["POST"])
+def api_settings_mcc():
+    """[*] 存 MCC 位址:{host, port, token?}。token 不給 = 不動;"" = 清掉。立刻生效。"""
+    if state.snapshot().get("running"):
+        return jsonify(ok=False, error="A run is in progress - change the MCC address after it ends"), 409
+    body = request.get_json(silent=True) or {}
+    try:
+        m = mcc_settings.set_mcc(body.get("host"), body.get("port"), body.get("token"))
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    _rebuild_bridge()
+    state.log("⚙ MCC 位址:%s" % ("http://%s:%d" % (m["host"], m["port"]) if m["host"]
+                                 else "(空的 —— 換擺位改為模擬)"))
+    return jsonify(ok=True, **_settings_view())
+
+
+@acqua_bp.route("/api/settings/mcc/test", methods=["POST"])
+def api_settings_mcc_test():
+    """[*] Test connection:GET <MCC>/api/health。什麼都不動。"""
+    ok, detail = bridge.ping() if bridge else (False, "Crane bridge is not initialised")
+    return jsonify(ok=True, reachable=ok, detail=detail, kind=bridge.kind if bridge else None)
+
+
+@acqua_bp.route("/api/settings/setups", methods=["POST"])
+def api_settings_setups_add():
+    """[*] 加一個擺位名稱:{name, note?}。名稱規則見 acqua/mccsettings.py。"""
+    body = request.get_json(silent=True) or {}
+    try:
+        x = mcc_settings.add_setup(str(body.get("name") or ""), body.get("note") or "")
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    state.log("⚙ 擺位清單加入:%s" % x["name"])
+    return jsonify(ok=True, **_settings_view())
+
+
+@acqua_bp.route("/api/settings/setups/<name>", methods=["POST", "DELETE"])
+def api_settings_setup_one(name):
+    """[*] POST {note} 改備註;DELETE 從清單拿掉(用到它的計畫開跑前會被擋下)。"""
+    if request.method == "DELETE":
+        if not mcc_settings.remove_setup(name):
+            return jsonify(ok=False, error="Not in the list"), 404
+        state.log("⚙ 擺位清單移除:%s" % name)
+    else:
+        try:
+            mcc_settings.set_note(name, (request.get_json(silent=True) or {}).get("note"))
+        except KeyError:
+            return jsonify(ok=False, error="Not in the list"), 404
+    return jsonify(ok=True, **_settings_view())
+
+
+@acqua_bp.route("/api/mcc/report", methods=["POST"])
+def api_mcc_report():
+    """MCC → 這裡:作業的結果回報(docs/MCC_MOTION_API.md §5)。
+
+    **目前只記進 logs/mcc_reports.md**,換擺位成不成功仍以輪詢為準。
+    ⚙ 設定頁有設 token 時,MCC 要帶同一個 `Authorization: Bearer <token>`。
+    """
+    token = mcc_settings.token()
+    if token and request.headers.get("Authorization") != "Bearer " + token:
+        return jsonify(status="error", error="bad token"), 401
+    try:
+        r = mcc_reports.record(request.get_json(silent=True), source=request.remote_addr)
+    except ValueError as exc:
+        return jsonify(status="error", error=str(exc)), 400
+    state.log("    [MCC 回報] %s → %s%s" % (r["setup_id"], r["state"],
+                                          (":" + r["error"]) if r["error"] else ""),
+              "warn" if r["state"] in ("error", "aborted") else "info")
+    return jsonify(status="success", recorded=True)
 
 
 # ── 狀態與事件串流 ───────────────────────────────────
@@ -587,7 +733,7 @@ def api_run():
     # 順序照送來的,不重排 —— 切換點是人放的,重排就對不上了。
     # 掛著切換點的那一筆被條件排除時,切換點移到下一筆真的會送的 ——
     # 丟掉的話,後面整段會在錯的擺位量。
-    switches = {}
+    switches, unknown = {}, []
     keep = set(row_ids)
     for sw in body.get("switches") or []:
         try:
@@ -601,8 +747,15 @@ def api_run():
             state.log("⚠️ 切換點「%s」後面的測項都被條件排除,不會換" % (
                 sw.get("setup_name") or sw["setup_id"]), "warn")
             continue
-        switches[nxt] = {"id": str(sw["setup_id"]),
-                         "name": str(sw.get("setup_name") or sw["setup_id"])}
+        hit = mcc_settings.find(sw["setup_id"])
+        if hit is None:
+            unknown.append(str(sw.get("setup_name") or sw["setup_id"]))
+            continue
+        switches[nxt] = {"id": hit["name"], "name": hit["name"]}   # 照清單的寫法送給 MCC
+    if unknown:
+        # 開跑前的檢查(/api/setup-preflight)本來就會擋;這裡是最後一道
+        return jsonify(ok=False, error="Setup(s) not in the ⚙ Settings list: %s - nothing was run."
+                       % ", ".join(sorted(set(unknown)))), 409
     setup_coord.begin(switches)
 
     # 硬體設定(以 MMD 為單位,見 acqua/hwplan.py):跨進要換的資料夾就切。
@@ -980,31 +1133,19 @@ def api_hardware_overview():
     return _cmd("hardware_overview", timeout=60)
 
 
-@acqua_bp.route("/api/plans/<plan_id>/dut", methods=["GET", "POST"])
+@acqua_bp.route("/api/plans/<plan_id>/dut")
 def api_plan_dut(plan_id):
-    """[*] 計畫的 DUT 屬性(精靈的答案)。
+    """[*] 計畫的 DUT 屬性對這份計畫的影響 → {groups, scopes, variables, not_for_dut, defaults, numbers}。
 
-    GET  → {groups, scopes, variables, not_for_dut, defaults, numbers}
-    POST → {variables} 存回計畫,回同樣的東西
+    計畫編輯器用來標「這台 DUT 不會跑」與 SMD 編號。DUT 屬性本身在存計畫時
+    就決定了(測試頁),編輯器不改。
 
     走 SQL 讀計畫來源專案的樹,**不碰 COM** —— 編計畫時 ACQUA 可能開著
-    別的專案,或者序列正在跑;為了填一張表就把 ACQUA 切走太粗暴。
-    開跑時 /api/run 才真的寫進 ACQUA。
+    別的專案,或者序列正在跑。開跑時 /api/run 才真的寫進 ACQUA。
     """
     plan = plans.load(plan_id)
     if plan is None:
         return jsonify(ok=False, error="Plan not found"), 404
-    if request.method == "POST":
-        body = request.get_json(silent=True) or {}
-        values = body.get("variables")
-        if not isinstance(values, dict):
-            return jsonify(ok=False, error="variables must be an object"), 400
-        plan = plans.save(plan_id=plan_id, title=plan.get("title", ""),
-                          description=plan.get("description", ""),
-                          items=plan.get("items") or [], variables=values)
-        state.log("計畫「%s」的 DUT 屬性:%s" % (
-            plan.get("title"),
-            "、".join("%s=%s" % kv for kv in values.items()) or "(清空)"))
 
     variables = plan.get("variables") or {}
     if state.snapshot().get("backend") == "mock":
@@ -1510,15 +1651,16 @@ def main():
     if config.get("backend") == "mock":
         print("         (mock - does not talk to a real ACQUA)")
 
-    # 機構橋接:位址空的就用模擬(假裝送出、假裝成功)。刻意印出來 ——
+    # 機構橋接:⚙ 設定頁的 MCC 位址空的就用模擬(假裝送出、假裝成功)。刻意印出來 ——
     # 「我以為機構有動,其實是模擬的」是這類系統最貴的誤會。
+    web = config.get("web", {})
+    _web["port"] = args.port or int(web.get("port", 5000))
+    _web["host"] = web.get("host", "127.0.0.1")
     sc = config.get("setup_controller") or {}
-    crane_url = sc.get("url") or ""
-    bridge = make_crane(crane_url, sc.get("token") or "", log=state.log)
-    state.set(crane_kind=bridge.kind)
-    print("crane  : %s" % (crane_url if bridge.kind == "http"
+    _rebuild_bridge()
+    print("crane  : %s" % (mcc_settings.base_url() if bridge.kind == "http"
                            else "mock (setup switches are pretended, nothing is sent - "
-                                "set ACQUA_SETUP_CONTROLLER to use the MCC)"))
+                                "set the MCC address in Settings to use the MCC)"))
 
     state.runlog = RunLog(BASE_DIR)
     pending = state.runlog.unfinished()
@@ -1533,7 +1675,6 @@ def main():
     # 擺位鉤子:每一筆測項送出前,需要的話先把機構移到位。
     # 掛在這裡而不是讓 backend 自己做 —— 機構橋接活在 Flask 這一端,
     # backend 只該管 ACQUA。等 ready 之後 worker.backend 才存在。
-    setup_coord.bridge = bridge
     setup_coord.move_timeout = float(sc.get("move_timeout_sec", 900))
 
     def _attach_setup_hook():
@@ -1547,9 +1688,7 @@ def main():
     elif worker.init_error:
         print(f"[!] Backend initialisation failed: {worker.init_error}")
 
-    web = config.get("web", {})
-    port = args.port or int(web.get("port", 5000))
-    host = web.get("host", "127.0.0.1")
+    port, host = _web["port"], _web["host"]
 
     # 先確認 port 沒被占用 —— 開兩個 app.py 會各自建 COM 連線去搶同一個 ACQUA
     import socket

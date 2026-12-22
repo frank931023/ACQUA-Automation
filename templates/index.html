@@ -7,8 +7,8 @@
 {% include '_ui.html' %}
 <style>
   /* ── 這一頁特有 ── */
-  /* 三欄:設定 ・ 測項 ・ 日誌。各自在自己的格子裡捲,版面不跳。 */
-  .work { grid-template-columns:300px minmax(0,1fr) 330px; }
+  /* 兩欄:設定 ・ 測項。各自在自己的格子裡捲,版面不跳。 */
+  .work { grid-template-columns:300px minmax(0,1fr); }
   @media (max-width:1280px) { .work { grid-template-columns:1fr; } }
   .stack { display:flex; flex-direction:column; gap:12px;
            min-height:0; overflow-y:auto; }
@@ -30,14 +30,15 @@
   .res.PASS { background:#3fb95022; color:var(--ok); }
   .res.FAIL { background:#f8514922; color:var(--fail); }
   .smd.active { background:#4f8ef71f; box-shadow:inset 3px 0 0 var(--brand); }
-  /* 日誌填滿面板剩下的高度,Clear 永遠貼在底部 ——
-     固定高度會讓面板底下留一塊空白,而且視窗高度一變就不對。 */
-  #log { flex:1; min-height:0; overflow-y:auto;
-         background:var(--bg); border:1px solid var(--line);
-         border-radius:8px; padding:10px; font:12px/1.55 Consolas,"Cascadia Mono",monospace;
-         white-space:pre-wrap; word-break:break-word; }
-  .l-warn  { color:var(--warn); }
-  .l-error { color:var(--fail); }
+  /* 沒有日誌欄了:這一頁自己的提示(存好了、勾了幾筆、出錯…)從右下角浮出來,
+     幾秒後自己消失,點一下也會關。服務端的日誌不顯示 —— 跑的時候看序列頁。 */
+  #toasts { position:fixed; right:18px; bottom:18px; z-index:60; display:flex;
+            flex-direction:column; gap:8px; width:min(380px, calc(100vw - 36px)); }
+  #toasts .t { background:var(--panel); border:1px solid var(--line); border-left:3px solid var(--brand);
+               border-radius:8px; padding:9px 12px; font-size:12px; line-height:1.5;
+               box-shadow:0 6px 18px #0002; cursor:pointer; word-break:break-word; }
+  #toasts .t.l-warn  { border-left-color:var(--warn); color:var(--warn); }
+  #toasts .t.l-error { border-left-color:var(--fail); color:var(--fail); }
   progress { width:100%; height:7px; margin-top:9px; }
   .hint { font-size:12px; color:var(--muted); margin-top:8px; }
   .empty { padding:22px; text-align:center; color:var(--muted); font-size:13px; }
@@ -186,12 +187,15 @@
   /* 切換點就標在那一筆上:「↓ 擺位名」= 從這筆開始、往下都用這個擺位。
      它管到的範圍(到下一個切換點為止)左邊一條色帶 */
   .smd .swchip { flex:none; display:inline-flex; align-items:center; gap:4px; font-size:11px;
-                 padding:1px 4px 1px 8px; border-radius:7px; background:var(--brand-soft);
-                 color:var(--brand); border:1px solid var(--brand); cursor:pointer; white-space:nowrap; }
+                 padding:1px 4px 1px 8px; border-radius:7px;
+                 background:color-mix(in srgb, var(--sw, var(--brand)) 10%, transparent);
+                 color:var(--sw, var(--brand)); border:1px solid var(--sw, var(--brand));
+                 cursor:pointer; white-space:nowrap; }
   .smd .swchip b { font-weight:600; }
   .smd .swchip .x { border:none; background:none; color:inherit; padding:0 3px; font-size:11px; cursor:pointer; }
   .smd .swchip.moved { color:var(--warn); border-color:var(--warn); background:#b7791f12; }
-  .smd.swon { box-shadow:inset 3px 0 0 var(--brand); }
+  /* 每一段用 .sw0/1/2 輪流換色(見 _ui.html),相鄰兩段分得出來 */
+  .smd.swon { box-shadow:inset 3px 0 0 var(--sw, var(--brand)); }
 </style>
 </head>
 <body>
@@ -320,16 +324,10 @@
       <label class="sw"><input type="checkbox" id="sw-tree"><i></i>Tree view</label>
     </div>
     <p class="hint" id="sel-hint">The number in front is ACQUA's SMD number.
-      <span class="mtag">wizard</span> = answer it once in <b>DUT properties</b> and leave it
-      unticked · <span class="mtag">opens a window</span> = needs a person, stays unticked ·
+      <span class="mtag">wizard</span> = press <b>…</b> on it to answer it once (the DUT properties)
+      and leave it unticked · <span class="mtag">opens a window</span> = needs a person, stays unticked ·
       <span class="stag">script</span> = runs on its own (its source was checked) ·
       <b>⇄</b> on any item = change the setup before it.</p>
-    <!-- DUT 屬性 = 精靈的答案。開跑前寫進 ACQUA,精靈測項本身就不用跑 -->
-    <div class="dutbar" id="dut-bar" style="display:none">
-      <span class="lbl">DUT properties</span>
-      <span class="val" id="dut-sum">…</span>
-      <button id="btn-dut">Set…</button>
-    </div>
     <div class="row">
       <input type="text" id="search" placeholder="Filter by keyword" style="flex:1">
       <button id="btn-list">Load items</button>
@@ -356,17 +354,9 @@
     </div>
 
   </section>
-
-  <!-- ── 右:日誌 ─────────────────────────────── -->
-  <section class="panel">
-    <h2>Log</h2>
-    <div id="log"></div>
-    <div class="row" style="margin-top:10px">
-      <button class="ghost" id="btn-clearlog">Clear</button>
-    </div>
-  </section>
 </main>
 </div>
+<div id="toasts"></div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -406,11 +396,12 @@ function swCell(s) {
       ↓ <b>${esc(sw.name)}</b><button class="x" data-swrm="${s.row_id}" title="Remove">✕</button></span>`;
 }
 
-/** 每一筆落在哪個切換點管的範圍裡(樹的順序,到下一個切換點為止)。 */
+/** 每一筆落在第幾個切換點管的範圍裡(樹的順序,到下一個切換點為止):Map row_id → 段號。
+    段號拿來輪流換顏色。 */
 function swCover() {
-  const out = new Set();
-  let on = false;
-  for (const s of (S.smds || [])) { if (swAt.has(s.row_id)) on = true; if (on) out.add(s.row_id); }
+  const out = new Map();
+  let seg = -1;
+  for (const s of (S.smds || [])) { if (swAt.has(s.row_id)) seg++; if (seg >= 0) out.set(s.row_id, seg); }
   return out;
 }
 
@@ -428,11 +419,13 @@ async function pickSetup(rid) {
       if (!r.ok) $('#sw-note').textContent = r.error || 'Could not load the setups';
     } catch (e) { setupList = []; $('#sw-note').textContent = 'Could not load the setups'; }
   }
+  // 清單在 ⚙ 設定頁(使用者自己加的擺位名稱)
   $('#sw-pick').innerHTML = '<option value="">Choose a setup…</option>' + setupList.map(x =>
-    `<option value="${esc(x.id)}">${esc(x.name)}${x.group ? ' — ' + esc(x.group) : ''}`
-    + `${(x.problems || []).length ? ' ⚠ ' + esc(x.problems.join('; ')) : ''}</option>`).join('');
-  if (S.crane_kind === 'mock') $('#sw-note').textContent =
-    'No MCC configured — the setups are simulated, nothing moves.';
+    `<option value="${esc(x.id)}">${esc(x.name)}${x.note ? ' — ' + esc(x.note) : ''}</option>`).join('');
+  if (!setupList.length) $('#sw-note').innerHTML =
+    'No setups yet — add the names in <a href="/acqua/settings">⚙ Settings</a>.';
+  else if (S.crane_kind === 'mock') $('#sw-note').innerHTML =
+    'No MCC address in <a href="/acqua/settings">⚙ Settings</a> — setup switches are simulated, nothing moves.';
 }
 $('#sw-cancel').onclick = () => $('#swov').classList.remove('on');
 $('#sw-ok').onclick = () => {
@@ -482,8 +475,7 @@ function tickBusy() {
     $('#b-sub').textContent = `Over the expected ${busyExpect}s — ACQUA may be busy or showing a dialog.`;
   }
   // 把最近幾行日誌顯示在框裡,讓人看得到「有在動」
-  const lines = [...$('#log').childNodes].slice(-3).map(n => n.textContent);
-  $('#b-tail').textContent = lines.join('\n');
+  $('#b-tail').textContent = logTail.slice(-3).join('\n');
 }
 
 function hideBusy() {
@@ -549,15 +541,24 @@ async function post(url, body, opts = {}) {
   }
 }
 
+// 最近幾行(本頁的提示 + 服務端日誌),只給「等待中」框顯示「有在動」用
+const logTail = [];
+function remember(text) {
+  logTail.push(String(text));
+  if (logTail.length > 20) logTail.shift();
+}
+
+/** 這一頁自己的提示 → 右下角浮出(info 5 秒、warn/error 10 秒,點一下就關)。 */
 function addLog(text, level) {
-  const el = $('#log');
-  const near = el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
+  remember(text);
   const d = document.createElement('div');
-  if (level && level !== 'info') d.className = 'l-' + level;
+  d.className = 't' + (level && level !== 'info' ? ' l-' + level : '');
   d.textContent = text;
-  el.appendChild(d);
-  while (el.childNodes.length > 800) el.removeChild(el.firstChild);
-  if (near) el.scrollTop = el.scrollHeight;
+  d.onclick = () => d.remove();
+  const box = $('#toasts');
+  box.appendChild(d);
+  while (box.childNodes.length > 4) box.removeChild(box.firstChild);
+  setTimeout(() => d.remove(), level === 'warn' || level === 'error' ? 10000 : 5000);
 }
 
 function render(s) {
@@ -590,8 +591,7 @@ function render(s) {
   for (const r of s.results) resultMap[r.row_id] = r.passed ? 'PASS' : 'FAIL';
 
   renderSmds();
-  paintDutBar();
-  // 測項一載入就去讀這個專案的精靈變數 —— 才講得出「需不需要填」
+  // 測項一載入就去讀這個專案的精靈變數 —— 哪幾筆是精靈(帶「…」按鈕)要靠它
   if (wizGroups === null && !wizErr && (s.smds || []).length && !s.running) loadWizard();
 }
 
@@ -611,7 +611,7 @@ function smdRow(s, indent) {
   const tag = wiz ? `<span class="mtag" title="${esc(s.kind_reason || '')}">wizard</span>`
     : s.kind === 'manual' ? `<span class="mtag" title="${esc(s.kind_reason || '')}">opens a window</span>`
     : s.kind === 'script' ? `<span class="stag" title="${esc(s.kind_reason || 'script')}">script</span>` : '';
-  const sw = swCov.has(s.row_id) ? ' swon' : '';
+  const sw = swCov.has(s.row_id) ? ` swon sw${swCov.get(s.row_id) % 3}` : '';
   return `<label class="smd${active ? ' active' : ''}${s.manual ? ' manual' : ''}${dim}${sw}" style="padding-left:${indent}px">
       <input type="checkbox" data-id="${s.row_id}" ${selected.has(s.row_id) ? 'checked' : ''}>
       <span class="no" title="SMD number (same as ACQUA's SMD number column)">${s.number ?? ''}</span>
@@ -645,7 +645,7 @@ function allGroupPaths() {
   return set;
 }
 
-let swCov = new Set();
+let swCov = new Map();
 function renderSmds() {
   const box = $('#smds');
   const list = S.smds || [];
@@ -838,7 +838,6 @@ let wizScopes = {}, wizLoading = false, wizErr = false;
 function resetDut() {
   dutProps = {}; wizGroups = null; wizErr = false; dimmed = new Set();
   swAt.clear();                  // 切換點掛在這個專案的 row_id 上
-  paintDutBar();
 }
 
 async function loadWizard() {
@@ -853,26 +852,10 @@ async function loadWizard() {
   } catch (e) {
     wizErr = true;
     addLog('Reading the DUT properties of this project failed: ' + e, 'warn');
-  } finally { wizLoading = false; paintDutBar(); }
+  } finally { wizLoading = false; renderSmds(); }   // 精靈測項的「wizard」標籤與「…」按鈕靠 wizScopes
 }
 
-/** 測項清單上方那一行。專案需要、卻沒填的時候用警告色 —— 那代表 ACQUA 會沿用舊值。 */
-function paintDutBar() {
-  const bar = $('#dut-bar');
-  const sum = DutProps.summary(dutProps, 6, wizGroups);
-  const need = (wizGroups || []).length > 0;
-  bar.style.display = (S.smds || []).length ? '' : 'none';
-  bar.classList.toggle('unset', !sum && need);
-  bar.classList.toggle('none', !sum && !need);
-  $('#dut-sum').textContent = sum
-    || (wizErr ? 'could not read — press Set… to retry'
-        : wizGroups === null ? 'reading…'
-        : need ? 'not set — ACQUA keeps whatever the last DUT left'
-        : 'not needed for this project');
-  $('#dut-sum').title = sum ? Object.entries(dutProps).map(([k, v]) => `${k} = ${v}`).join('\n') : '';
-  $('#btn-dut').textContent = sum ? 'Edit…' : 'Set…';
-}
-
+// 沒有另外的「DUT properties」那一行 —— 要填的人在精靈測項上按「…」。
 async function openDut(scope = null) {
   if (wizGroups === null) {
     showBusy('Reading the wizard options');
@@ -884,13 +867,12 @@ async function openDut(scope = null) {
     groups: wizGroups, scopes: wizScopes, scope, values: dutProps,
     title: scope || 'DUT properties',
     okLabel: (wizGroups.length ? 'Apply — tick the items for this DUT' : 'Apply'),
-    onOk: async (v) => { dutProps = v; paintDutBar(); await autoPick(); },
+    onOk: async (v) => { dutProps = v; await autoPick(); },
     // 開跑前一定會寫進 ACQUA 並讀回比對 —— 不需要「現在就寫」那顆
     links: [{label: "Copy ACQUA's current answers", run: readAcquaVars,
              tip: 'Fill the form with what the wizards in ACQUA were last answered'}],
   });
 }
-$('#btn-dut').onclick = () => openDut();
 
 /** ACQUA 目前的精靈變數 → 表單(「上次在 ACQUA 精靈裡選了什麼」)。
     只拿這個專案精靈認得的、使用者設定的 —— 量測產生的不是答案。 */
@@ -952,7 +934,7 @@ function dutLine() {
   if (sum) return `DUT properties (written to ACQUA first): <b>${esc(sum)}</b>`;
   return (wizGroups || []).length
     ? '<span style="color:var(--warn)">⚠ No DUT properties — ACQUA keeps whatever '
-      + 'the last DUT left. Set them above the item list.</span>'
+      + 'the last DUT left. Press … on a wizard item to set them.</span>'
     : '';
 }
 
@@ -1055,7 +1037,6 @@ $('#btn-pv-save').onclick = async () => {
   pvTimer = setInterval(tick, 1000);
 };
 
-$('#btn-clearlog').onclick = () => $('#log').innerHTML = '';
 
 // ── ④ 續跑偵測 ──────────────────────────────
 async function checkLastRun() {
@@ -1129,12 +1110,13 @@ function setLive(mode, text) {
   liveMode = mode;
 }
 
-// 把新事件補進日誌(輪詢與 SSE 共用,靠 seq 去重)
+// 新事件(輪詢與 SSE 共用,靠 seq 去重)。服務端日誌只記著給「等待中」框用,
+// 不浮出來 —— 量很大,執行時的細節在序列頁看
 function applyEvents(evs) {
   for (const d of evs || []) {
     if (d.seq <= lastSeq) continue;
     lastSeq = d.seq;
-    if (d.kind === 'log') addLog(d.text, d.level);
+    if (d.kind === 'log') remember(d.text);
   }
 }
 

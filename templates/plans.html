@@ -151,11 +151,14 @@
   .det .ditem .no { flex:none; min-width:34px; text-align:right; color:var(--muted);
                     font-family:Consolas,monospace; font-variant-numeric:tabular-nums; }
   .det .ditem .t { flex:1; min-width:0; }
-  /* 切換點標在那一筆上:「↓ 擺位名」= 從這筆開始往下都用它;管到的範圍左邊一條色帶 */
-  .det .ditem.swon { box-shadow:inset 3px 0 0 var(--brand); }
+  /* 切換點標在那一筆上:「↓ 擺位名」= 從這筆開始往下都用它;管到的範圍左邊一條色帶。
+     每一段用 .sw0/1/2 輪流換色(見 _ui.html),相鄰兩段分得出來 */
+  .det .ditem.swon { box-shadow:inset 3px 0 0 var(--sw, var(--brand)); }
   .det .ditem .swchip { flex:none; display:inline-flex; align-items:center; gap:4px; font-size:11px;
-                        padding:1px 4px 1px 8px; border-radius:7px; background:var(--brand-soft);
-                        color:var(--brand); border:1px solid var(--brand); white-space:nowrap; }
+                        padding:1px 4px 1px 8px; border-radius:7px;
+                        background:color-mix(in srgb, var(--sw, var(--brand)) 10%, transparent);
+                        color:var(--sw, var(--brand)); border:1px solid var(--sw, var(--brand));
+                        white-space:nowrap; }
   .det .ditem .swchip.bad { color:var(--fail); border-color:var(--fail); background:#f8514912; }
   .det .ditem .swchip button { border:none; background:none; color:inherit; padding:0 3px;
                                font-size:11px; cursor:pointer; }
@@ -178,13 +181,9 @@
   .det .swrow .sp { flex:1; }
   .det .nfd { font-size:10px; margin-left:6px; padding:0 6px; border-radius:9px;
                color:var(--warn); border:1px solid #b7791f66; cursor:help; }
-  /* 計畫編輯器的兩段:① DUT 屬性 ② 測項與擺位切換點 */
+  /* 計畫編輯器的段落標題(測項、擺位切換點、硬體設定) */
   .dsec { display:flex; align-items:center; gap:8px; margin:14px 0 4px;
           font-size:12px; font-weight:600; }
-  .dsec .n { width:18px; height:18px; border-radius:50%; background:var(--brand);
-             color:#fff; font-size:11px; display:inline-flex; align-items:center;
-             justify-content:center; flex:none; }
-  .dsec small { font-weight:400; color:var(--muted); }
   .tags { display:flex; gap:6px; flex-wrap:wrap; margin-top:2px; }
   .tags span { font-size:10px; padding:0 6px; border-radius:9px;
                       border:1px solid var(--line-2); color:var(--muted);
@@ -272,18 +271,9 @@
     <div class="hint" id="dt-desc" style="margin:6px 0 0"></div>
     <div class="hint" id="dt-when" style="margin:6px 0 0"></div>
 
-    <!-- ① DUT 屬性 = ACQUA 精靈的答案。開跑前寫進 ACQUA 並讀回比對 -->
-    <div class="dsec"><span class="n">1</span>DUT properties
-      <small>— written into ACQUA right before this plan runs</small></div>
-    <div class="dutbar" id="dt-dut">
-      <span class="lbl">DUT</span>
-      <span class="val" id="dt-dut-sum">…</span>
-      <button id="dt-dut-edit">Edit…</button>
-    </div>
-    <div class="hint" id="dt-dut-warn"></div>
-
-    <!-- ② 切換點:在某一筆前面放「從這裡開始是擺位 Y」。擺位清單來自 MCC -->
-    <div class="dsec"><span class="n">2</span>Items, setup switches and hardware</div>
+    <!-- DUT 屬性不在這裡改:存計畫時就帶著(測試頁在精靈測項上按「…」填),卡片上看得到。
+         切換點:在某一筆上放「從這裡開始是擺位 Y」。擺位清單在 ⚙ 設定頁 -->
+    <div class="dsec">Items, setup switches and hardware</div>
     <div class="hint" id="dt-setup"></div>
     <div class="dfind"><input id="dt-find" placeholder="Find an item — SMD number or part of the name"
       spellcheck="false"><small id="dt-find-n"></small></div>
@@ -299,8 +289,9 @@
 <div class="ov" id="pfov">
   <div class="bx pf">
     <h3>Setups are not ready</h3>
-    <p class="hint" style="margin:0 0 6px">The control center (MCC) refused some of the setups this
-      sequence switches to. Fix them on the MCC (Devices page, Home, …) and check again.
+    <p class="hint" style="margin:0 0 6px">Some setups this sequence switches to are not in the
+      <a href="/acqua/settings">⚙ Settings</a> list, or the control center (MCC) refused them.
+      Fix them (Settings, or on the MCC: Devices page, Home, …) and check again.
       The sequence does not start until every setup passes.</p>
     <div id="pf-list"></div>
     <div class="acts">
@@ -719,9 +710,10 @@ const HOWTO = `<div class="howto">
      <b>▶ Run</b>. Nothing pops up — the wizard answers and setups are already in the plans.
 </div>`;
 
-// ── 計畫編輯器 ①:DUT 屬性 ─────────────────────────
+// ── 計畫編輯器:這台 DUT 不會跑的測項、SMD 編號 ─────────
 // 走 /api/plans/<id>/dut —— 用 SQL 讀計畫來源專案的樹,不切 ACQUA。
-let dtDut = null;             // {groups, scopes, variables, not_for_dut, unsure}
+// DUT 屬性本身在這裡不改(使用者 2026-12-23:不用留),只拿來標「won't run for this DUT」。
+let dtDut = null;             // {groups, scopes, variables, not_for_dut, unsure, numbers}
 
 async function loadDut(id) {
   let r;
@@ -730,56 +722,8 @@ async function loadDut(id) {
   if (detailId !== id) return;
   dtDut = r.ok ? r : {groups: [], variables: (byId(id) || {}).variables || {},
                       not_for_dut: [], unsure: [], error: r.error || 'failed'};
-  paintDut();
   renderDetailItems();
 }
-
-function paintDut() {
-  const d = dtDut;
-  const sum = d ? DutProps.summary(d.variables, 8, d.groups) : '';
-  const need = d && (d.groups || []).length > 0;
-  const bar = $('#dt-dut');
-  bar.classList.toggle('unset', !!d && !sum && need);
-  bar.classList.toggle('none', !!d && !sum && !need);
-  $('#dt-dut-sum').textContent = !d ? 'reading…'
-    : sum || (need ? 'not set — ACQUA keeps whatever the last DUT left'
-                   : 'not needed — this project has no conditional items');
-  $('#dt-dut-edit').disabled = !d;
-  const msgs = [];
-  if (d && d.error) msgs.push(`<span style="color:var(--fail)">${esc(d.error)}</span>`);
-  // 單選題計畫沒選 —— 開跑時用精靈的預設(跟第一次開 ACQUA 的精靈一樣),講出來
-  const dflt = (d && d.defaults) || [];
-  if (dflt.length && sum) msgs.push(`<span style="color:var(--warn)">Not chosen in this plan, so `
-    + `the wizard's default is used: ` + dflt.map(x => `<b>${esc(frameTitle(x.var))} = `
-    + `${esc(x.value)}</b>`).join(', ') + ` — <a href="#" id="dt-dut-fix">choose</a></span>`);
-  $('#dt-dut-warn').innerHTML = msgs.join('<br>');
-  const fix = $('#dt-dut-fix');
-  if (fix) fix.onclick = (e) => { e.preventDefault(); $('#dt-dut-edit').click(); };
-}
-
-/** 變數 → 它在精靈上的題目(講給人聽用題目,不要用變數名)。 */
-function frameTitle(v) {
-  const g = ((dtDut && dtDut.groups) || []).find(x => x.exact && x.frame && x.frame.var === v);
-  return g ? g.title : v;
-}
-
-$('#dt-dut-edit').onclick = () => {
-  if (!dtDut) return;
-  const id = detailId;
-  DutProps.open({
-    groups: dtDut.groups || [], scopes: dtDut.scopes || {}, values: dtDut.variables || {},
-    title: 'DUT properties — ' + ((byId(id) || {}).title || ''),
-    okLabel: 'Save to plan',
-    onOk: async (v) => {
-      const r = await post('/acqua/api/plans/' + encodeURIComponent(id) + '/dut',
-                           {variables: v});
-      if (!r.ok) { alert(r.error || 'Save failed'); return false; }
-      if (detailId === id) { dtDut = r; paintDut(); renderDetailItems(); }
-      plans = r.plans || plans;
-      render();
-    },
-  });
-};
 
 // ── 計畫編輯器 ②:切換點 ────────────────────────────
 // 切換點 = 「從這一筆開始是擺位 Y」,存在 plan 那一筆的 setup 上(MCC 的擺位 id)。
@@ -841,7 +785,7 @@ async function saveHardware() {
   render();
 }
 let dtPick = null;             // 正在挑擺位的那個位置
-let setupList = null;          // MCC 的擺位清單(沒接 MCC 時是 mock-A/B/C)
+let setupList = null;          // ⚙ 設定頁的擺位名稱清單 [{id, name, note}](id = name)
 let setupErr = '';
 
 async function loadSetups(force) {
@@ -860,17 +804,17 @@ const smdNo = x => x.number ?? ((dtDut && dtDut.numbers) || {})[x.row_id] ?? '';
 function swCell(x, i) {
   if (dtPick === i) {
     const opts = (setupList || []).map(s =>
-      `<option value="${esc(s.id)}">${esc(s.name)}${s.group ? ' — ' + esc(s.group) : ''}`
-      + `${(s.problems || []).length ? ' ⚠ ' + esc(s.problems.join('; ')) : ''}</option>`).join('');
-    return `<select data-swpick="${i}"><option value="">Choose a setup…</option>${opts}</select>`
+      `<option value="${esc(s.id)}">${esc(s.name)}${s.note ? ' — ' + esc(s.note) : ''}</option>`).join('');
+    return (opts ? `<select data-swpick="${i}"><option value="">Choose a setup…</option>${opts}</select>`
+                 : '<a href="/acqua/settings" style="font-size:11px">No setups yet — add them in ⚙ Settings</a>')
       + `<button class="ghost swb" data-swcancel="1" style="opacity:1">Cancel</button>`;
   }
   if (!x.setup) return `<button class="ghost swb" data-swadd="${i}"
       title="Change the setup from this item on">⇄ setup</button>`;
-  const hit = (setupList || []).find(s => s.id === x.setup.id);
-  const known = !setupList || !setupList.length || !!hit;
-  const probs = (hit && hit.problems) || [];
-  const warn = !known ? 'not on the MCC' : probs.join('; ');
+  // 名稱大小寫不分(acqua/mccsettings.py)。清單還沒讀到時先不標
+  const hit = (setupList || []).find(s => s.id.toLowerCase() === String(x.setup.id).toLowerCase());
+  const warn = setupList && !hit
+    ? 'Not in the setup list (⚙ Settings) — this plan will not run until it is added there or changed here' : '';
   return `<span class="swchip${warn ? ' bad' : ''}" title="${esc(warn ||
       'From this item on, everything below runs with this setup')}">↓ <b>${esc(x.setup.name)}</b>`
     + (warn ? ' ⚠' : '') + `<button data-swrm="${i}" title="Remove">✕</button></span>`;
@@ -887,16 +831,17 @@ function renderDetailItems() {
     + ' first item; folders inside it inherit it. Not set = keeps whatever is active'
     + (hwInfo && hwInfo.active ? ` (now: <b>${esc(hwInfo.active)}</b>)` : '') + '.'
     + (hwInfo && hwInfo.error ? ` · <span style="color:var(--fail)">hardware settings: ${esc(hwInfo.error)}</span>` : '')
-    + (mock ? ' · <span style="color:var(--warn)">no MCC configured — simulated setups</span>' : '')
+    + (mock ? ' · <span style="color:var(--warn)">no MCC address in <a href="/acqua/settings">⚙ Settings</a> — setup switches are simulated</span>' : '')
+    + (dtDut && dtDut.error ? ` · <span style="color:var(--fail)">DUT check: ${esc(dtDut.error)}</span>` : '')
     + (setupErr ? ` · <span style="color:var(--fail)">${esc(setupErr)}</span>` : '');
   if (!dtItems.length) { $('#dt-items').innerHTML = '<div>This plan has no items</div>'; return; }
   const nfd = new Map(((dtDut && dtDut.not_for_dut) || []).map(x => [x.index, x]));
   const find = ($('#dt-find').value || '').trim().toLowerCase();
   const match = x => !find || String(smdNo(x)) === find
     || (x.title || '').toLowerCase().includes(find);
-  let path = null, shown = 0, html = '', on = false;
+  let path = null, shown = 0, html = '', on = false, seg = -1;
   dtItems.forEach((x, i) => {
-    if (x.setup) on = true;                 // 被搜尋濾掉的切換點也要算進範圍
+    if (x.setup) { on = true; seg++; }      // 被搜尋濾掉的切換點也要算進範圍(與顏色順序)
     if (!match(x) && !(x.setup && !find)) return;
     shown++;
     if ((x.path || '') !== path) {
@@ -905,7 +850,7 @@ function renderDetailItems() {
         + (path ? hwCell(path) : '') + '</div>';
     }
     const nf = nfd.get(i);
-    html += `<div class="ditem${nf ? ' out' : ''}${on ? ' swon' : ''}"><span class="no" title="SMD number (same as ACQUA's SMD number column)">`
+    html += `<div class="ditem${nf ? ' out' : ''}${on ? ` swon sw${seg % 3}` : ''}"><span class="no" title="SMD number (same as ACQUA's SMD number column)">`
       + `${smdNo(x)}</span><span class="t">${esc(x.title)}`
       + (nf ? `<span class="nfd" title="${esc(nf.why || '')}">won't run for this DUT</span>` : '')
       + '</span>' + swCell(x, i)
@@ -1178,7 +1123,7 @@ function paintRun() {
 /** 沒接 MCC 時一直講出來:切換點是假裝的,機構沒動。 */
 function paintCrane() {
   const mock = S.crane_kind === 'mock';
-  const msg = '⚠ No MCC configured — setup switches are simulated (logged, not sent). '
+  const msg = '⚠ No MCC address in ⚙ Settings — setup switches are simulated (logged, not sent). '
             + 'The rig does not move.';
   for (const id of ['#crane-note', '#r-crane']) {
     $(id).style.display = mock ? '' : 'none';

@@ -3,8 +3,9 @@
 
 用途
 ────
-    MCC 那邊還沒照新約定(只送 setup_id)實作之前,用它把 ACQUA Automation
-    這邊整條路跑通;tools/test_mcc_jobs.py 也用它(在同一個行程裡起一個)。
+    MCC 那邊還沒照新約定實作之前,用它把 ACQUA Automation 這邊整條路跑通;
+    tests/test_crane.py 也用它(在同一個行程裡起一個)。
+    作業走完會照 body 裡的 report_url 回報(docs §5),跟真的 MCC 該做的一樣。
 
 用法
 ────
@@ -13,7 +14,8 @@
     python tools/fake_mcc.py --fail "pi-05 SZMA,3350: Exceeded Max travel"
     python tools/fake_mcc.py --not-ready "Some axes are not homed: hat.rot (pi-05 RH)"
 
-    然後 .env 填 ACQUA_SETUP_CONTROLLER=http://127.0.0.1:5001
+    然後在 ⚙ 設定頁填 MCC 位址 127.0.0.1、port 5001,
+    擺位清單加 AR_1m5 / RR_2m3 / RR_3m5(假 MCC 只認得這三個)。
 
 只用標準函式庫,跟服務本身沒有相依。
 """
@@ -26,16 +28,11 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
-#: 假 MCC 存好的擺位。id 長得像 MCC 真的會給的那種,名字是給人看的。
-DEFAULT_SETUPS = [
-    {"id": "s-anechoic-1m5", "name": "AR 1.5m", "group": "Anechoic",
-     "description": "Fake MCC: anechoic room, pickup 1.5 m"},
-    {"id": "s-reverb-2m3", "name": "RR 2.3m", "group": "Reverberant",
-     "description": "Fake MCC: reverberant room, pickup 2.3 m"},
-    {"id": "s-reverb-3m5", "name": "RR 3.5m", "group": "Reverberant",
-     "description": "Fake MCC: reverberant room, pickup 3.5 m"},
-]
+#: 假 MCC 認得的擺位名稱(= setup_id,照 ⚙ 設定頁的命名規則)。大小寫不分。
+DEFAULT_SETUPS = ["AR_1m5", "RR_2m3", "RR_3m5"]
 
 
 class FakeMCC:
@@ -43,23 +40,25 @@ class FakeMCC:
 
         seconds      作業從送出到 done 要幾秒
         token        有值就要求 Authorization: Bearer <token>
-        setups       存好的擺位 [{id, name, ...}]
+        setups       認得的擺位名稱 [str]
         refuse       (狀態碼, 訊息):下一個作業直接拒絕(用一次就清掉)
         not_ready    (狀態碼, 訊息):**每一個**作業與檢查都拒絕(例如有軸沒歸位)
         fail_with    作業最後以 error 結束,error = 這個字串
         received     收到的每一個 POST /api/motion/jobs body
         checked      收到的每一個 POST /api/motion/check body
+        reported     作業結束時打 report_url 的結果 [(url, body, 狀態碼或錯誤)]
     """
 
     def __init__(self, port=0, seconds=3.0, token="", setups=None):
         self.seconds = float(seconds)
         self.token = token or ""
-        self.setups = [dict(s) for s in (setups if setups is not None else DEFAULT_SETUPS)]
+        self.setups = list(setups if setups is not None else DEFAULT_SETUPS)
         self.refuse = None
         self.not_ready = None
         self.fail_with = None
         self.received = []
         self.checked = []
+        self.reported = []
         self.jobs = {}
         self._lock = threading.Lock()
         self._seq = 0
@@ -93,10 +92,10 @@ class FakeMCC:
         if "setup_id" not in body:
             return None, (400, {"status": "error", "error": "setup_id is required"})
         sid = str(body.get("setup_id") or "").strip()
-        hit = next((s for s in self.setups if s["id"] == sid), None)
+        hit = next((s for s in self.setups if s.lower() == sid.lower()), None)
         if hit is None:
             return None, (404, {"status": "error",
-                                "error": "No setup with id %r on this control center" % sid})
+                                "error": "No setup %r on this control center" % sid})
         if self.not_ready:
             code, msg = self.not_ready
             return None, (code, {"status": "error", "error": msg})
@@ -115,11 +114,38 @@ class FakeMCC:
                 return 409, {"status": "error", "error": "another motion job is running"}
             self._seq += 1
             jid = "j-%d" % self._seq
-            self.jobs[jid] = {"job_id": jid, "label": setup["name"], "setup_id": setup["id"],
+            self.jobs[jid] = {"job_id": jid, "label": setup, "setup_id": setup,
                               "state": "queued", "error": None,
                               "created": time.time(), "seconds": self.seconds,
                               "fail_with": self.fail_with}
+        if body.get("report_url"):
+            t = threading.Timer(self.seconds + 0.05, self._report,
+                                (jid, str(body["report_url"]), body.get("request_id")))
+            t.daemon = True
+            t.start()
         return 202, {"status": "success", "job_id": jid}
+
+    def _report(self, jid, url, request_id):
+        """作業結束 → POST report_url(docs §5)。失敗只記下來,不重試。"""
+        with self._lock:
+            job = self.jobs.get(jid)
+            if job is None:
+                return
+            job = self._state_of(job)
+            body = {"request_id": request_id, "job_id": jid, "setup_id": job["setup_id"],
+                    "state": job["state"], "error": job["error"]}
+        req = Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
+                      headers={"Content-Type": "application/json"})
+        if self.token:
+            req.add_header("Authorization", "Bearer " + self.token)
+        try:
+            with urlopen(req, timeout=5) as r:
+                result = r.status
+        except HTTPError as exc:
+            result = exc.code
+        except (URLError, OSError) as exc:
+            result = str(exc)
+        self.reported.append((url, body, result))
 
     def _check(self, body):
         setup, problem = self._setup(body)
@@ -128,7 +154,7 @@ class FakeMCC:
         with self._lock:
             if self._running():
                 return 409, {"status": "error", "error": "another motion job is running"}
-        return 200, {"status": "success", "check": True, "label": setup["name"],
+        return 200, {"status": "success", "check": True, "label": setup,
                      "moves": 3, "unchanged": 0, "eta_seconds": self.seconds}
 
     def _get(self, jid):
@@ -168,9 +194,6 @@ class FakeMCC:
                                             "token_required": bool(mcc.token)})
                 if not self._authorized():
                     return self._send(401, {"status": "error", "error": "bad token"})
-                if self.path == "/api/room/setups":
-                    return self._send(200, {"status": "success",
-                                            "setups": [dict(s, problems=[]) for s in mcc.setups]})
                 m = re.match(r"^/api/motion/jobs/([^/]+)$", self.path)
                 if m:
                     return self._send(*mcc._get(m.group(1)))
@@ -235,7 +258,7 @@ def main():
           % (mcc.url, mcc.seconds, ", token required" if args.token else "",
              ", every job fails" if args.fail else "",
              ", nothing is ready" if args.not_ready else ""))
-    print("setups: " + ", ".join("%s (%s)" % (s["name"], s["id"]) for s in mcc.setups))
+    print("setups: " + ", ".join(mcc.setups))
     try:
         mcc.server.serve_forever()
     except KeyboardInterrupt:
