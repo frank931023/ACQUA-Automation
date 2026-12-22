@@ -1,0 +1,89 @@
+{# 通知:讓人不用一直盯著螢幕 —— 序列頁用(以前在測試執行頁,執行改到序列頁後搬過來)。
+
+   NOTIFY.attention(title, body)   ACQUA 在等人:嗶三聲 + 分頁標題閃 + 桌面通知
+   NOTIFY.done(title, body)        跑完:嗶一聲 + 桌面通知
+   NOTIFY.progress(i, total)       分頁標題顯示進度
+   askNotifyPermission()           要在使用者按按鈕的那一下呼叫(瀏覽器規定)
+#}
+<script>
+// ── 通知:讓人不用一直盯著螢幕 ────────────────
+// 遇到需要人操作的時候才叫人,平常安靜跑完。
+const NOTIFY = {
+  enabled: true,
+  _baseTitle: document.title,
+  _flash: null,
+  _ctx: null,
+
+  /** 嗶一聲。用 WebAudio 合成,不需要音檔,也不會被瀏覽器的自動播放擋掉
+      (因為是使用者按過按鈕之後才會觸發)。 */
+  beep(times = 2) {
+    if (!this.enabled) return;
+    try {
+      this._ctx = this._ctx || new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = this._ctx;
+      for (let i = 0; i < times; i++) {
+        const t0 = ctx.currentTime + i * 0.22;
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, t0);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(t0); osc.stop(t0 + 0.2);
+      }
+    } catch (e) { /* 沒有 WebAudio 就算了 */ }
+  },
+
+  /** 分頁標題閃爍 —— 縮到工作列也看得到 */
+  flash(text) {
+    this.stopFlash();
+    let on = false;
+    this._flash = setInterval(() => {
+      document.title = (on = !on) ? text : this._baseTitle;
+    }, 900);
+  },
+  stopFlash() {
+    if (this._flash) { clearInterval(this._flash); this._flash = null; }
+    document.title = this._baseTitle;
+  },
+  /** 平常顯示進度,讓人瞄一眼工作列就知道跑到哪 */
+  progress(idx, total) {
+    if (this._flash) return;          // 正在閃警告就別蓋掉
+    document.title = (idx && total) ? `(${idx}/${total}) ${this._baseTitle}`
+                                    : this._baseTitle;
+  },
+
+  /** 桌面通知。沒授權就靜靜跳過,不騷擾。 */
+  desktop(title, body) {
+    if (!this.enabled) return;
+    try {
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
+      const n = new Notification(title, {body, requireInteraction: true});
+      n.onclick = () => { window.focus(); n.close(); };
+    } catch (e) { /* 忽略 */ }
+  },
+
+  /** 需要人來處理 —— 三種一起上 */
+  attention(title, body) {
+    this.beep(3);
+    this.flash('Needs you — ' + this._baseTitle);
+    this.desktop(title, body);
+  },
+  /** 好消息,叫一聲就好 */
+  done(title, body) {
+    this.beep(1);
+    this.stopFlash();
+    this.desktop(title, body);
+  },
+};
+
+// 授權要由使用者動作觸發,借「開始執行」那一下去要
+async function askNotifyPermission() {
+  try {
+    if ('Notification' in window && Notification.permission === 'default') {
+      await Notification.requestPermission();
+    }
+  } catch (e) { /* 忽略 */ }
+}
+</script>

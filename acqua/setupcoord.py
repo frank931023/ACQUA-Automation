@@ -37,22 +37,6 @@ import time
 RETRY, SKIP = "retry", "skip"
 
 
-def switch_allowed(items, index) -> bool:
-    """切換點能不能放在第 index 筆前面。
-
-    同一個資料夾(path 相同)的相鄰測項常常是「錄音 -> 分析」,
-    中間換擺位只會讓機構白動 —— 所以只能放在資料夾的邊界上。
-    沒有 path 的舊計畫無從判斷,一律允許。
-    """
-    if index <= 0:
-        return True
-    if index >= len(items):
-        return False
-    here = (items[index] or {}).get("path") or ""
-    before = (items[index - 1] or {}).get("path") or ""
-    return not here or here != before
-
-
 def switches_for_run(items, resolved) -> tuple:
     """Plan 的切換點 -> 這一輪的 row_id。回 ({row_id: {id, name}}, 警告清單)。
 

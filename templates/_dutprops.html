@@ -1,0 +1,383 @@
+{# DUT 屬性編輯器 —— 「事前回答 ACQUA 的精靈」。測試執行頁與序列頁共用。
+
+   表單從哪來(後端 wizard.build_wizard):
+     exact   讀自精靈腳本本身(run_universal_questionnaire_gui):題目、選項標籤、
+             說明、預設、灰掉規則都跟 ACQUA 的視窗一樣。單選題一定有值。
+     其他    腳本讀不到表單(BGN Wizard 自己畫視窗)→ 從測項的條件式反推
+
+   灰掉的規則這裡照 HSL 算一次,只為了畫面跟 ACQUA 一樣;真正寫進 ACQUA 的值
+   由後端 scriptwiz.resolve 再算一次 —— 兩邊算法相同,以後端為準。
+
+   資料模型:values = {變數名: 值}
+     單選  "Shared"      勾選  true / false(讀得到的精靈每一格都存)
+     反推  有填才在裡面   其他  自訂列,照字串
+
+   用法:
+     DutProps.open({groups, scopes, scope, values, title, okLabel,
+                    onOk: async (values) => true/false,     // false = 不關
+                    links: [{label, run: async (values) => 新 values 或 undefined}]})
+     DutProps.summary(values, max, groups)  → "Shared · USB · Pickup 3.5 m"
+     DutProps.resolve(groups, values)       → {state, grayed:Set, grayedItems:Set}
+#}
+<style>
+  /* ── DUT 屬性編輯器(寬、內容自己捲)── */
+  .rbx.vbx { width:min(820px,96vw); max-height:90vh;
+             display:flex; flex-direction:column; }
+  .rbx.vbx > .meta { margin-bottom:4px; line-height:1.6; }
+  .rbx.vbx .dp-panel { flex:1; overflow-y:auto; margin:10px -6px 0; padding:2px 6px 4px; }
+  .rbx.vbx .acts2 { flex:none; border-top:1px solid var(--line); padding-top:14px; }
+  .rbx.vbx .acts2 button { flex:0 0 auto; padding-left:18px; padding-right:18px; }
+  .fs { border:1px solid var(--line); border-radius:9px; padding:10px 12px 12px;
+        margin-top:10px; }
+  .fs > legend { font-size:11px; font-weight:600; color:var(--muted); padding:0 6px;
+                 text-transform:uppercase; letter-spacing:.03em; }
+  .var { display:flex; gap:6px; align-items:center; margin-top:6px; }
+  .var input[type=text] { flex:1; }
+  .var .vname { flex:0 0 46%; font-family:Consolas,monospace; font-size:12px; }
+  .var .del { flex:none; padding:5px 9px; }
+  .wzlinks { display:flex; gap:14px; align-items:center; }
+  .wzlinks a { font-size:11px; color:var(--muted); text-decoration:none;
+               border-bottom:1px dashed transparent; }
+  .wzlinks a:hover { color:var(--brand); border-bottom-color:var(--brand); }
+  .wzscope { display:flex; align-items:center; gap:10px; margin:10px 0 2px;
+             padding:8px 11px; border-radius:8px; font-size:12px;
+             background:var(--brand-soft); border:1px solid var(--brand-line); }
+  .wzscope span { flex:1; }
+  .wzscope button { font-size:11px; padding:3px 10px; }
+  .wzsrc { font-size:11px; font-weight:600; color:var(--muted); text-transform:uppercase;
+           letter-spacing:.04em; margin:16px 0 2px; }
+  .wzsrc small { text-transform:none; letter-spacing:0; font-weight:400; }
+  /* 一題 = ACQUA 視窗裡的一個框 */
+  .wzf { border:1px solid var(--line); border-radius:9px; padding:8px 12px 10px; margin-top:8px; }
+  .wzf > .ft { font-size:12px; font-weight:600; margin-bottom:5px; }
+  .wzf .opts { display:flex; flex-wrap:wrap; gap:4px 16px; }
+  .wzf label { font-size:12px; display:flex; align-items:center; gap:5px; cursor:pointer; }
+  .wzf label.off { color:var(--muted); cursor:default; }
+  .wzf.grayed { background:var(--sunk); }
+  .wzf.grayed > .ft { color:var(--muted); }
+  .wzf .why { font-size:11px; color:var(--muted); margin-top:5px; }
+  .wzf .dflt { font-size:10px; color:var(--warn); margin-left:6px; font-weight:400; }
+  /* 反推的那一類 */
+  .wzg { margin-bottom:14px; }
+  .wzg > h4 { font-size:11px; text-transform:uppercase; letter-spacing:.04em;
+              color:var(--muted); margin:0 0 7px; font-weight:600; }
+  .wzi { display:flex; align-items:center; gap:8px; padding:5px 0; flex-wrap:wrap; }
+  .wzi .nm { font-size:12px; font-family:Consolas,monospace; }
+  .wzi .opts2 { display:flex; gap:6px; flex-wrap:wrap; }
+  .wzi .opts2 label { font-size:12px; display:flex; align-items:center; gap:4px; }
+  .wzi.set .nm { font-weight:600; }
+  .dp-empty { padding:22px; text-align:center; color:var(--muted); font-size:13px; }
+
+  /* 頁面上那一行「DUT 屬性:…  [Set…]」—— 兩頁長得一樣 */
+  .dutbar { display:flex; align-items:center; gap:9px; margin:8px 0;
+            padding:7px 11px; border-radius:8px; font-size:12px;
+            border:1px solid var(--line); background:var(--sunk); }
+  .dutbar .lbl { color:var(--muted); flex:none; }
+  .dutbar .val { flex:1; min-width:0; font-weight:600; overflow:hidden;
+                 text-overflow:ellipsis; white-space:nowrap; }
+  .dutbar.unset { border-color:#b7791f66; background:#b7791f0f; }
+  .dutbar.unset .val { color:var(--warn); font-weight:500; }
+  .dutbar.none .val { color:var(--muted); font-weight:400; }
+  .dutbar button { flex:none; font-size:11px; padding:3px 11px; }
+</style>
+
+<div id="dpov" class="ov">
+  <div class="rbx vbx">
+    <h3 id="dp-h">DUT properties</h3>
+    <div class="meta" id="dp-sub">The answers ACQUA's wizards would ask for. They are written
+      into ACQUA (and read back) right before the run, so the wizard items themselves are
+      not run and nothing pops up.</div>
+    <div class="wzscope" id="dp-scope" style="display:none">
+      <span id="dp-scope-txt"></span>
+      <button id="dp-all">Show all</button>
+    </div>
+    <div class="dp-panel">
+      <div id="dp-body"></div>
+      <fieldset class="fs"><legend>Other variables</legend>
+        <div id="dp-vars"></div>
+        <div class="row" style="margin-top:6px"><button id="dp-var-add">+ Add row</button></div>
+      </fieldset>
+    </div>
+    <div class="acts2">
+      <button class="primary" id="dp-ok">Apply</button>
+      <button id="dp-cancel">Cancel</button>
+      <button class="ghost" id="dp-clear" title="Back to the wizards' defaults">Reset</button>
+      <span style="flex:1"></span>
+      <span class="wzlinks" id="dp-links"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+const DutProps = (() => {
+  const q = s => document.querySelector(s);
+  const e = s => String(s == null ? '' : s).replace(/[&<>"]/g, c =>
+    ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+  let groups = [], scopes = {}, scope = null, work = {}, opt = {}, answered = new Set();
+
+  const frames = gs => (gs || []).filter(g => g.exact && g.frame).map(g => g.frame);
+  const fvars = f => f.type === 'radio' ? [f.var] : f.options.map(o => o.var);
+  const knownNames = () => new Set(groups.flatMap(g => (g.items || []).map(i => i.name)));
+  const hit = (conds, st) => (conds || []).some(c => (c.in || []).includes(st[c.var]));
+  const asBool = v => v === true || /^(true|1|yes|on)$/i.test(String(v == null ? '' : v));
+
+  /** 跟後端 scriptwiz.resolve 同一套(HSL UniversalQuestionnaire 的 gray_out)。 */
+  function resolve(gs, values) {
+    const fs = frames(gs), st = {};
+    for (const f of fs) {
+      if (f.type === 'radio') {
+        const ok = f.options.map(o => o.value);
+        st[f.var] = ok.includes(values[f.var]) ? values[f.var] : f.default;
+      } else {
+        for (const o of f.options) st[o.var] = o.var in values ? asBool(values[o.var]) : !!o.default;
+      }
+    }
+    let grayed = new Set(), grayedItems = new Set();
+    for (let n = 0; n < 8; n++) {
+      const before = JSON.stringify(st);
+      grayed = new Set(fs.filter(f => hit(f.gray, st)).map(f => f.title));
+      grayedItems = new Set();
+      for (const f of fs) {
+        if (grayed.has(f.title)) {
+          if (f.type === 'radio') st[f.var] = f.default;
+          else f.options.forEach(o => { st[o.var] = !!o.default; });
+          continue;
+        }
+        for (const [key, conds] of Object.entries(f.gray_items || {})) {
+          if (!hit(conds, st)) continue;
+          grayedItems.add(f.title + '\u0000' + key);
+          if (f.type === 'radio') {
+            if (st[f.var] === key) {
+              const other = f.options.find(o => o.value !== key);
+              if (other) st[f.var] = other.value;
+            }
+          } else {
+            st[key] = !!(f.options.find(o => o.var === key) || {}).default;
+          }
+        }
+      }
+      if (JSON.stringify(st) === before) break;
+    }
+    return {state: st, grayed, grayedItems};
+  }
+
+  /** 一行摘要。給了 groups 就用精靈上的標籤(Pickup 3.5 m),沒給就用變數名。 */
+  function summary(values, max = 4, gs = null) {
+    values = values || {};
+    let parts;
+    if (gs && frames(gs).length) {
+      const r = resolve(gs, values), used = new Set();
+      parts = [];
+      for (const f of frames(gs)) {
+        fvars(f).forEach(v => used.add(v));
+        if (r.grayed.has(f.title)) continue;
+        if (f.type === 'radio') {
+          if (f.options.length > 1) parts.push(String(r.state[f.var]));
+        } else {
+          const short = f.title.split(' - ').pop();
+          f.options.filter(o => r.state[o.var])
+            .forEach(o => parts.push(f.options.length > 1 ? `${short} ${o.label}` : o.label));
+        }
+      }
+      Object.entries(values).filter(([k, v]) => !used.has(k) && v !== '' && v !== false && v != null)
+        .forEach(([k, v]) => parts.push(v === true ? k : String(v)));
+    } else {
+      parts = Object.entries(values)
+        .filter(([, v]) => v !== '' && v !== false && v != null)
+        .map(([k, v]) => v === true ? k : String(v));
+    }
+    if (!parts.length) return '';
+    return parts.length <= max ? parts.join(' · ')
+      : parts.slice(0, max).join(' · ') + ` +${parts.length - max}`;
+  }
+
+  // ── 畫一題(讀自精靈腳本)──────────────────────
+  function frameHtml(f, r) {
+    const off = r.grayed.has(f.title);
+    const opts = f.options.map(o => {
+      const key = f.type === 'radio' ? o.value : o.var;
+      const dis = off || r.grayedItems.has(f.title + '\u0000' + key);
+      const on = f.type === 'radio' ? r.state[f.var] === o.value : !!r.state[o.var];
+      const input = f.type === 'radio'
+        ? `<input type="radio" name="dpr_${e(f.var)}" data-r="${e(f.var)}" value="${e(o.value)}"`
+        : `<input type="checkbox" data-c="${e(o.var)}"`;
+      return `<label class="${dis ? 'off' : ''}" title="${e((o.tip ? o.tip + '\n\n' : '') + (f.type === 'radio'
+          ? f.var + ' = ' + o.value : o.var))}">${input} ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}>`
+        + `${e(o.label)}</label>`;
+    }).join('');
+    const dflt = f.type === 'radio' && !off && !answered.has(f.var)
+      ? '<span class="dflt">default — not chosen yet</span>' : '';
+    const why = off ? `<div class="why">Greyed out, as in ACQUA — because of `
+      + (f.gray || []).filter(c => c.in.includes(r.state[c.var]))
+          .map(c => `<b>${e(String(r.state[c.var]) === 'true' ? c.var : r.state[c.var])}</b>`).join(', ')
+      + `. ACQUA's wizard deletes these variables, so the items that need them do not run.</div>` : '';
+    return `<div class="wzf${off ? ' grayed' : ''}"><div class="ft">${e(f.title)}${dflt}</div>`
+      + `<div class="opts">${opts}</div>${why}</div>`;
+  }
+
+  // ── 畫一列(條件式反推)────────────────────────
+  function item(it) {
+    const v = work[it.name];
+    const set = v !== undefined && v !== '' && v !== false;
+    if (it.kind === 'choice') {
+      const opts = (it.values || []).map(x =>
+        `<label><input type="radio" name="dp_${e(it.name)}" data-n="${e(it.name)}" value="${e(x)}"
+           ${v === x ? 'checked' : ''}>${e(x)}</label>`).join('');
+      return `<div class="wzi${set ? ' set' : ''}"><span class="nm">${e(it.name)}</span>
+        <span class="opts2">${opts}<label><input type="radio" name="dp_${e(it.name)}"
+          data-n="${e(it.name)}" value="" ${set ? '' : 'checked'}>not set</label></span></div>`;
+    }
+    if (it.kind === 'bool') {
+      return `<div class="wzi${set ? ' set' : ''}"><label><input type="checkbox"
+        data-b="${e(it.name)}" ${v === true ? 'checked' : ''}>
+        <span class="nm">${e(it.name)}</span></label></div>`;
+    }
+    return `<div class="wzi${set ? ' set' : ''}"><span class="nm">${e(it.name)}</span>
+      <input type="text" data-t="${e(it.name)}" value="${e(set ? v : '')}"
+        placeholder="value (blank = not set)" style="flex:1;min-width:120px"></div>`;
+  }
+
+  function render() {
+    const box = q('#dp-body');
+    if (!groups.length) {
+      q('#dp-scope').style.display = 'none';
+      box.innerHTML = '<div class="dp-empty">No item in this project depends on a wizard '
+        + 'answer — there is nothing to set. Use <b>Other variables</b> only if a '
+        + 'script needs one.</div>';
+      return;
+    }
+    const names = scope ? new Set(scopes[scope] || []) : null;
+    const r = resolve(groups, work);
+    Object.assign(work, r.state);                 // HSL 改了選擇,畫面也要跟著改
+    let html = '', lastWiz = null;
+    for (const g of groups) {
+      if (g.exact) {
+        if (names && !fvars(g.frame).some(v => names.has(v))) continue;
+        if (g.wizard !== lastWiz) {
+          html += `<div class="wzsrc">${e(g.wizard)} <small>— read from its script, same
+            questions as in ACQUA</small></div>`;
+          lastWiz = g.wizard;
+        }
+        html += frameHtml(g.frame, r);
+      } else {
+        const its = (g.items || []).filter(it => !names || names.has(it.name));
+        if (!its.length) continue;
+        lastWiz = null;
+        html += `<div class="wzsrc">${e(g.title)} <small>— ${g.wizard
+          ? 'this wizard draws its own window, so its questions are inferred from the item conditions'
+          : 'not asked by any readable wizard, inferred from the item conditions'}</small></div>`
+          + `<div class="wzg">${its.map(item).join('')}</div>`;
+      }
+    }
+    if (scope) {
+      const exact = groups.some(g => g.exact && g.wizard === scope);
+      q('#dp-scope').style.display = '';
+      q('#dp-scope-txt').innerHTML = `Only the questions of <b>${e(scope)}</b>`
+        + (exact ? ' (read from its script).' : ' (inferred from the item conditions).');
+    } else {
+      q('#dp-scope').style.display = 'none';
+    }
+    box.innerHTML = html || '<div class="dp-empty">This wizard has no question that the '
+      + 'items depend on — press Show all</div>';
+  }
+
+  function addRow(name = '', value = '') {
+    const d = document.createElement('div');
+    d.className = 'var';
+    d.innerHTML = `<input type="text" class="vname" placeholder="variable" value="${e(name)}">
+      <input type="text" class="vval" placeholder="value" value="${e(value)}">
+      <button class="del" title="Remove">✕</button>`;
+    d.querySelector('.del').onclick = () => d.remove();
+    q('#dp-vars').appendChild(d);
+  }
+
+  function paintCustom() {
+    q('#dp-vars').innerHTML = '';
+    const known = knownNames();
+    Object.entries(work).filter(([k]) => !known.has(k))
+      .forEach(([k, v]) => addRow(k, String(v)));
+  }
+
+  /** 讀得到的精靈:每一題都存(單選的值、勾選的每一格);反推的:有填才存;再加自訂列。 */
+  function collect() {
+    const known = knownNames(), out = {};
+    const r = resolve(groups, work);
+    for (const f of frames(groups)) fvars(f).forEach(v => { out[v] = r.state[v]; });
+    for (const g of groups.filter(x => !x.exact)) {
+      for (const it of g.items || []) {
+        const v = work[it.name];
+        if (v !== undefined && v !== '' && v !== false) out[it.name] = v;
+      }
+    }
+    document.querySelectorAll('#dp-vars .var').forEach(row => {
+      const n = row.querySelector('.vname').value.trim();
+      if (n && !known.has(n)) out[n] = row.querySelector('.vval').value.trim();
+    });
+    return out;
+  }
+
+  q('#dp-body').addEventListener('change', ev => {
+    const t = ev.target, d = t.dataset;
+    if (d.r !== undefined) { work[d.r] = t.value; answered.add(d.r); }
+    else if (d.c !== undefined) work[d.c] = t.checked;
+    else if (d.n !== undefined) { if (t.value) work[d.n] = t.value; else delete work[d.n]; }
+    else if (d.b !== undefined) { if (t.checked) work[d.b] = true; else delete work[d.b]; }
+    else if (d.t !== undefined) {
+      const v = t.value.trim();
+      if (v) work[d.t] = v; else delete work[d.t];
+    }
+    const keep = q('.dp-panel').scrollTop;
+    render();
+    q('.dp-panel').scrollTop = keep;
+  });
+
+  function close() { q('#dpov').classList.remove('on'); }
+
+  function open(o) {
+    opt = o || {};
+    groups = opt.groups || [];
+    scopes = opt.scopes || {};
+    scope = opt.scope && scopes[opt.scope] ? opt.scope : null;
+    work = Object.assign({}, opt.values || {});
+    answered = new Set(frames(groups).filter(f => f.type === 'radio' && f.var in work)
+                                     .map(f => f.var));
+    q('#dp-h').textContent = opt.title || 'DUT properties';
+    q('#dp-ok').textContent = opt.okLabel || 'Apply';
+    q('#dp-links').innerHTML = (opt.links || [])
+      .map((l, i) => `<a href="#" data-l="${i}" title="${e(l.tip || '')}">${e(l.label)}</a>`).join('');
+    render();
+    paintCustom();
+    q('#dpov').classList.add('on');
+  }
+
+  q('#dp-all').onclick = () => { scope = null; render(); };
+  q('#dp-var-add').onclick = () => addRow();
+  q('#dp-cancel').onclick = close;
+  q('#dp-clear').onclick = () => { work = {}; answered = new Set(); render(); paintCustom(); };
+  q('#dpov').addEventListener('click', ev => { if (ev.target.id === 'dpov') close(); });
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && q('#dpov').classList.contains('on')) close();
+  });
+  q('#dp-links').addEventListener('click', async ev => {
+    const a = ev.target.closest('a[data-l]');
+    if (!a) return;
+    ev.preventDefault();
+    const got = await opt.links[+a.dataset.l].run(collect());
+    if (got && typeof got === 'object') {
+      work = Object.assign({}, got);
+      Object.keys(got).forEach(k => answered.add(k));
+      render(); paintCustom();
+    }
+  });
+  q('#dp-ok').onclick = async () => {
+    const b = q('#dp-ok');
+    b.disabled = true;
+    try {
+      const keepOpen = opt.onOk && (await opt.onOk(collect())) === false;
+      if (!keepOpen) close();
+    } finally { b.disabled = false; }
+  };
+
+  return {open, close, summary, resolve};
+})();
+</script>

@@ -1,8 +1,8 @@
 # ACQUA 測試自動化
 
 用 COM 驅動 HEAD acoustics ACQUA,把「挑測項 → 跑 → 出報告」變成網頁上的操作,
-並且可以把多批測試接成一條序列連續跑。機構擺位由 ACQUA 裡每個測項的 `Setup`
-標籤決定,跑到哪一筆就移到哪 —— 目標是**過夜、無人值守**的批次。
+並且可以把多批測試接成一條序列連續跑。ACQUA 精靈要問的事(DUT 屬性)與機構擺位
+都**事前**放進計畫裡,開跑後不用人 —— 目標是**過夜、無人值守**的批次。
 
 適用任何 ACQUA 資料庫與專案:專案由 `ctx` 決定,擺位由名稱決定,
 程式碼裡沒有綁定任何資料庫、專案或測項編號。
@@ -35,24 +35,115 @@ cd "ACQUA Automation"
 | 網址 | 做什麼 |
 |---|---|
 | `/` | 入口 |
-| `/acqua/` | 連線、開專案、勾測項、跑、出報告 |
-| `/acqua/plans` | 計畫:設定擺位切換點;把多個計畫接成序列連續跑 |
+| `/acqua/` | 連線、開專案、填 DUT 屬性、勾測項、放擺位切換點 → **存成計畫**(這一頁不執行) |
+| `/acqua/plans` | 計畫:編輯 DUT 屬性與切換點;把計畫接成序列 → **執行**、Word 報告、紀錄、CSV |
 
 擺位(setup)只在 MCC 建立與管理,這裡只挑 MCC 上已有的擺位 ID。
 
 ---
 
-## 兩種用法
+## 上手:三步驟
 
-**① 單次執行**(`/acqua/`)
-連線 → 開專案 → 選 DUT → 載入測項 → 勾 → 命名 → 執行。
+```
+① 測試執行頁 /acqua/      連線 → 開專案 → 選 DUT → 載入測項
+                          → 「DUT properties  Set…」填精靈的答案 → Apply(自動勾好這台受測物要跑的)
+                          → Save as plan
+                          (要換擺位的那一筆按「⇄」也可以在這裡放切換點)
+② 序列頁 /acqua/plans     計畫的 Edit → ① DUT 屬性(可再改)
+                                      → ② 找到那一筆(輸入 SMD 編號或名稱),按「⇄ setup」
+③ 序列頁                  Add 進序列 → 每一步選 DUT / 麥克風供電 / Word 報告 → ▶ Run
+```
 
-**② 執行序列**(`/acqua/plans`)
-把勾好的一批存成「計畫」,再把多個計畫排成序列連續跑。**計畫可以來自不同
-資料庫**——執行時會自動切過去。
+開跑之後不會跳任何精靈:答案已經在計畫裡,開跑前寫進 ACQUA;擺位到切換點自己換。
+只跑一批也一樣:存成計畫、在序列頁加進去按 ▶ Run(序列只有一步)。
 
-在計畫的詳細頁可以加**擺位切換點**:「從這一筆開始用擺位 Y」。序列的說明行
-會列出每一步的切換點:
+> 2026-12-22 起**執行只在序列頁**。測試執行頁拿掉了 Run / Pause / Stop / Word report / CSV
+> 與統計數字 —— 兩個地方都能跑,等於兩套執行畫面、兩套出錯時的處理。紀錄明細(`_records.html`)
+> 與通知(`_notify.html`)搬到序列頁;有序列在跑時,測試執行頁右下角會出現共用的進度小框。
+
+測項清單最前面的數字是 **ACQUA 自己的 SMD 編號**(`SMDs.Number`,專案內 1…N、照樹的順序;
+實測 1151/1151 跟樹的順序一致),後面的 `#3595` 是 row_id(送給 COM 用的)。
+
+標籤(2026-12-21 起看**腳本原始碼**判斷,不再靠人維護的標題清單):
+
+| 標籤 | 意思 | 自動勾選 |
+|---|---|---|
+| `wizard` | 一定會開問卷視窗;題目讀得到 → 在 DUT 屬性裡回答,「⋯」只顯示它的題目 | 不勾 |
+| `opens a window` | 一定會開視窗等人(訊息框、選資料夾、輸入數值…),沒有題目可以事先回答 | 不勾 |
+| `script` | 腳本測項,不會開視窗,或**只在特殊情況才問**(多台 labCORE 時問哪台、出錯時的訊息框、呼叫外部程式)→ 照常跑,真的跳出來時視窗監看器接手。滑鼠移上去看原因 | 照條件 |
+
+「一定」怎麼判斷(`acqua/scriptwiz.py` 的 `gui_check`,不靠名單,換資料庫也成立):
+
+- 讀的是**資料庫裡的原始碼**:`.aqs` 指名的 `.py` 附檔,或直接寫在 `.aqs` 裡的 `<Script>`
+  (ZoomRooms 的 switch devices 是這種)
+- 開視窗的東西:視窗套件(tkinter…)、HEAD 的輸入框(`NumberQuery` / `TextQuery` /
+  `ChoiceQuery`、`MessageBox`,來源是 ACQUA 安裝目錄的 `ACQUALyzerScripting.tlb`)、
+  Win32 `MessageBoxW`(經由變數呼叫也抓得到)、問卷
+- **專案自己帶的 HSL**(`HSL_<版本>.zip`)也一起讀:找出 HSL 裡哪些函式會開視窗,
+  沿著呼叫往外擴散 —— 腳本呼叫的 HSL 函式叫什麼名字都一樣抓得到
+- 呼叫在 `if` / `while` / `except` 裡 = 只是「可能」;每一條**不是出錯中止**的分支都會呼叫 =「一定」
+
+換資料庫之前先跑 **`python tools/audit_scripts.py`**(只連 SQL,不需要 ACQUA):對伺服器上每個
+ACQUA 資料庫、每個專案跑同一套判斷,把讀不懂的地方列出來(讀不到原始碼、題目讀不出來、
+沒附 HSL、條件式出現不認得的寫法…)。2026-12-22 對 5 個資料庫 15 個專案跑過:沒有 ✗;
+ZoomRooms 與 Demo 庫沒附 HSL(⚠,只能看函式名稱判斷)。
+
+### DUT 屬性 = 事前回答 ACQUA 的精靈
+
+標 `wizard` 的測項(DUT & Measurement Wizard、Hardware options、BGN Wizard…)會開視窗等人。
+它們做的事其實只有一件:**把答案存成 ACQUA 變數**,後面的測項再依這些變數決定跑不跑
+(`ConditionalExecution`)。所以網頁上的「DUT properties」就是同一張表,答案存進計畫的
+`variables`。
+
+**表單從哪來 —— 讀精靈腳本本身,不是猜**(`acqua/scriptwiz.py`)
+
+腳本測項的原始碼存在資料庫裡(`SMDs.rFileCollection → FileCollectionLists → Files → BinData`,
+每個檔各包成一個 zip)。HEAD 的精靈多半是 `HSL.run_universal_questionnaire_gui(題目 dict…)`,
+題目、選項標籤、說明、預設、灰掉規則都是字面值,照抄得到。按 OK 之後寫什麼也照抄
+HSL(同樣在資料庫裡,`HSL_4.2.1.zip` 的 `UniversalQuestionnaire.py`):
+
+| 情況 | ACQUA 的精靈 = 我們 |
+|---|---|
+| 單選題 | 一定有值;沒選過 = 預設那一格(通常第一格)。計畫沒選時編輯器會標「default」 |
+| 勾選題 | 每一格都寫 True / False |
+| 整題被灰掉(例:選 Personal → 收音 / 播放距離) | 那題的變數**刪掉** —— 就算勾了 3.5 m 也一樣 |
+| 單一選項被灰掉(例:Shared → 「desk phone」) | 改回預設值 |
+| 精靈固定會寫的值(例:`DUT_disable_warning_*`) | 照寫 |
+
+MS Teams SP2/SP3 實測讀到 4 支:DUT & Measurement Wizard(7 題,`DUT_speakerphone_type` 有
+**Both** —— 條件式裡從沒出現過,以前反推的表單選不到)、Hardware options、
+Conference3 54 dB 播放方式、Ultrasound 音量模式。
+
+自己畫視窗的(`BGN Wizard` 的 `run_bgn_wizard_gui`)讀不到題目,只能從條件式反推,
+編輯器上會標明「inferred」;`wizard_scopes` 設定的就是這一類。
+
+**開跑時**(單次執行與序列的每一步都一樣):
+
+1. 答案照上表寫進 ACQUA、該刪的刪掉,**讀回來比對**,對不上就不跑
+   - 反推的那一類:有填的照寫;沒勾的寫 False(不存在的話 ACQUA 會停下來問);沒選的沿用
+     ACQUA 目前的值並在 log 講出來;量測過程產生的變數不碰
+2. 照 ACQUA **現在**的變數檢查這一批(見下方 SOP「開跑前」)
+3. 精靈測項本身不跑 —— 答案已經寫進去了
+
+沒填 DUT 屬性的計畫(舊計畫都是)不動 ACQUA 的變數,卡片上會標
+「DUT properties not set」。
+
+### 擺位切換點
+
+**任何一筆**前面都可以放**擺位切換點**:「從這一筆開始用擺位 Y」。兩個地方能放:
+
+- 計畫編輯器:輸入 SMD 編號或名稱找到那一筆,游標移上去按「⇄ setup」
+- 測試執行頁:每一列的「⇄」,Save as plan 會一起存進計畫。
+  掛在沒勾的那一筆上時,往下移到下一筆有勾的(標籤變黃色,滑鼠移上去會講)
+
+放好之後標籤就**標在那一筆上**:「↓ 擺位名 ✕」,意思是這一筆和它下面的全部都用這個擺位,
+直到下一個切換點;管到的範圍左邊有一條色帶。畫面上的編號一律是 ACQUA 的 SMD 編號
+(跟 ACQUA 的「SMD編號」欄相同),不顯示資料庫內部 id。
+
+> 以前只能放在資料夾交界(怕拆開「錄音 → 分析」)。2026-12-21 依使用者要求拿掉 ——
+> 要不要拆開由放的人決定。
+
+序列的說明行會列出每一步的切換點:
 
 ```
 ① 專案 A / 某資料夾 ・ 226 項
@@ -72,12 +163,24 @@ cd "ACQUA Automation"
 
 ### 逐項送,而不是整批交給 ACQUA
 
-`StartMeasurements` 會讓 ACQUA 自己決定跑哪些,互動精靈一定會跳出來等人。
-改成用 `StartSingleMeasurement` 一筆一筆送:
+`StartMeasurements` 會讓 ACQUA 自己決定跑哪些,互動精靈一定會跳出來等人,
+中間也插不進擺位切換。改成用 `StartSingleMeasurement` 一筆一筆送:
 
-- 勾幾項就跑幾項
+- 勾幾項就跑幾項,順序照計畫
 - **中止是真的能停**——排隊的是 Python 的 for 迴圈,不送下一筆就結束了
-- 需人工的項目可以事前排除
+- 精靈事前回答(DUT 屬性),精靈測項本身排除
+- 每一筆之前可以換擺位、檢查硬體
+
+> ⚠️ **逐項送 ACQUA 一樣會評估條件**(2026-12-20 實測,MS Teams SP3)。連同上層
+> 資料夾的條件,兩種情況會開對話框停住:
+>
+> | 情況 | ACQUA 的對話框 |
+> |---|---|
+> | 條件要用的變數不存在 | 「执行条件 —— Variable "HRT_available" does not exist」(忽略并继续 / 跳过该测试 / 取消所有) |
+> | 條件說這一筆不跑 | 「No measurements started because no relevant condition evaluated True.」(确定) |
+>
+> 所以「事前寫好變數」不是可有可無:沒寫的話,過夜跑到第一筆有條件的測項就卡住。
+> 開跑前的檢查(`condeval.run_check`)就是為了在送出前把這兩種擋掉。
 
 ### 上下文(context)貫穿全域
 
@@ -97,11 +200,88 @@ cd "ACQUA Automation"
 
 ### 視窗監看器取代不存在的自動化介面
 
-ACQUA 跑到某些測項會開視窗等人(PDF 檢視器、Tcl/Tk 精靈、Win32 對話框)。
-COM 沒有介面可以回答它們——`UserReaction` 的 ByRef 回傳在 pywin32 下**送不到 ACQUA**。
+ACQUA 跑到某些測項會開視窗等人。COM 沒有介面可以回答它們——`UserReaction` 的
+ByRef 回傳在 pywin32 下**送不到 ACQUA**。所以 `acqua/winwatch.py` 直接用 Win32 API
+找視窗、按按鈕,規則寫在 `config.json` 的 `blocking_windows`。
 
-所以 `acqua/winwatch.py` 直接用 Win32 API 找視窗、按按鈕,規則寫在
-`config.json` 的 `blocking_windows`。處理不了的就端到網頁上讓人按。
+規則照**視窗在一筆量測裡的角色**定,不照測項(2026-12-19 實機確認):
+
+| 視窗 class | 什麼時候出現 | 動作 | 為什麼 |
+|---|---|---|---|
+| `TfrmDocViewer` | 量測**前**:SMD 附的提示文件(Info 測項也是它) | 按 **OK** | 關窗或 Cancel = ACQUA 取消這筆量測 |
+| `TfrmResultView` | 量測**後**:「测试结果」摘要 | 內容記進 log,再關掉 | 不關的話 ACQUA 不發結果事件,卡到逾時 |
+| `#32770` 內文含 *no relevant condition evaluated True* | ACQUA 的條件擋下這一筆 | 按**确定** | 開跑前的檢查本來就會先排除;出現代表預測漏了,按掉讓整批繼續(這筆記成沒結果) |
+| `#32770` | 隨時:Win32 / TaskDialog(`Missing Associations`、`Access violation`、`Delay < 0` …) | 問人 | 錯誤對話框代表 ACQUA 狀態或資料可疑 |
+| `TkTopLevel` | 隨時:Tcl/Tk 精靈 | 問人 | 關掉可能等於取消 |
+| 其他 `Tfrm*` | 沒有規則的 ACQUA 視窗 | 問人 | 以前會讓那一筆安靜地卡到逾時 |
+
+> 同一個 class 角色不同時(都是 `#32770`),規則可以多寫一個 `message` 用內文分辨;
+> 標題(「错误」/ "Error")跟語系有關,不拿來分。
+>
+> ACQUA 是 Delphi 寫的,按鈕是 `TButton` 不是 Win32 的 `Button`;TaskDialog 的文字
+> 不在子控制項裡,要從無障礙介面(MSAA)讀。兩個都處理了,網頁上看得到 ACQUA
+> 到底在問什麼、有哪些按鈕可以按。
+
+---
+
+## 一筆測項的標準流程(SOP)
+
+不管哪個資料庫、哪個專案、哪種測項,每一批、每一筆都走同一套流程。每一步失敗時
+怎麼處理也是固定的 —— 原則是**寧可停下來講清楚,也不要產出看起來正常的假結果**。
+
+**開跑前(每一批一次,`/api/run`)**
+
+1. 上下文:`ctx` 對得上、每個 `row_id` 都屬於目前的專案(見下一節)
+2. **ACQUA 要是乾淨的**:開著任何符合規則的視窗(殘留的錯誤對話框、上一輪的提示)
+   就拒絕開跑,回 409 列出是哪幾個視窗。序列的每一步也經過這裡
+3. **DUT 屬性寫進 ACQUA**,讀回來比對(見上方「DUT 屬性」)。對不上 → 409,什麼都不跑
+4. **條件檢查**:照 ACQUA 現在的變數,看這一批送出去會不會被 ACQUA 的條件擋下
+
+   從最外層的資料夾往內一層層看,第一個有結論的就算數(上層已經擋下就不看下層 ——
+   選 Personal 時精靈把距離變數刪掉,那些變數只出現在 Shared 資料夾裡面)。
+
+   | 結果 | 處理 |
+   |---|---|
+   | 要用的 DUT 屬性沒設(精靈的變數) | **這幾筆不送**(= 在 ACQUA 的對話框按「跳过该测试」),log 講出缺哪個。以前是整批拒絕 —— 序列半夜第三步被拒,前兩步白跑 |
+   | 條件說這一筆不跑(不是給這台受測物的) | **不送**,log 列出來;掛在上面的擺位切換點往下移 |
+   | 要用的量測值還沒產生 | 只警告 —— 同一批前面的測項可能會產生它 |
+5. 擺位預檢(序列頁,見下方「擺位」)
+
+**每一筆**
+
+| 步驟 | 做什麼 | 出問題時 |
+|---|---|---|
+| ① 擺位 | 這一筆是切換點就先叫 MCC 換擺位 | 暫停等 Retry / Skip / Stop |
+| ② 送出前 | 等 ACQUA 真的閒下來;記下資料庫裡這個 SMD 在這個 DUT 上最新的結果 id | — |
+| ③ 送出 | `StartSingleMeasurement` | 回 busy 就等一下重送,6 次不行記 `Busy` |
+| ④ 量測中 | 監看器照上表處理視窗;**每 3 秒取樣一次硬體條件**(見下) | 有問題記在這筆的 `hw_warn` |
+| ⑤ 拿結果 | 優先用 ACQUA 的結果事件 | 沒事件 → 查資料庫:多了一筆就照資料庫的判定記(`source=sql`),沒有就記 `NoResult` |
+| ⑥ 逾時 | 單筆等滿 `item_timeout_sec` | ACQUA 還卡在這一筆 → **整批停下**,講出卡在哪個視窗。往忙碌的 ACQUA 繼續送只會得到一串假的 `Busy` |
+
+**量測中的硬體條件(`labcore.condition_issues`)**
+
+ACQUA 會自己切接線,但不管供電和 USB 裝置,設錯也不報錯。實測(2026-12-19)
+接線用到 USB 但沒接 USB 裝置:Delay 量到 −1228.8 ms、Correlation 0 %,**ACQUA 判 OK**。
+所以量測進行中檢查:
+
+- 接線用到的麥克風通道,那一對的極化電壓有沒有開
+- 接線用到 USB Audio Host 時,有沒有任何 USB 音訊裝置
+
+只能在量測中看 —— ACQUA 要等量測開始十幾秒後才換成這個 MMD 的接線,閒置時看到的是預設那組。
+有問題的結果**不改判定**(那是 ACQUA 的判定),而是標成 `hw_warn`,跟擺位警告一樣
+活到最後:結果表、統計區、序列摘要、CSV 的 `hardware_warning` 欄、跑完的 log 摘要。
+
+**跑完**
+
+監看器收掉、殘留在畫面上的「等人回答」清掉;擺位未套用與硬體條件不對的清單各印一次。
+
+> 驗證這整套流程的是 `tools/test_sop.py`:對目前專案真的跑幾筆,檢查「每筆恰好一筆結果、
+> 沒有逾時、沒有自己把量測取消、我們的判定 = 資料庫的判定、跑完沒有殘留視窗、
+> 出得了 Word 報告」。挑測項時跳過需人工的、腳本,與只顯示說明文件的 Info(ACQUA 對它回 Done、不存結果,驗不到東西)。
+
+**報告跟怎麼跑無關**:`CreateReportForMO` 讀的是資料庫裡這個 DUT 的結果。逐項跑的
+結果一樣寫進資料庫(上面的 ④ 就在驗這件事),所以報告照出。報告只會有真的跑過的測項
+—— 整批跑也一樣,被條件擋下的本來就沒有結果。
 
 ### 讀數值走 SQL,不走 COM
 
@@ -124,11 +304,13 @@ acqua/
   context.py           ⭐ 上下文規則:哪些狀態屬於哪個專案
   sqlcat.py            SQL 目錄:測項樹、數值、量測物件
   winwatch.py          擋路視窗的偵測與回答
-  condeval.py          ConditionalExecution 的求值
-  wizard.py            從條件式反推精靈選項
+  condeval.py          ConditionalExecution 的求值 + 開跑前的條件檢查(run_check)
+  scriptwiz.py         ⭐ 腳本測項的原始碼(資料庫):會不會開視窗、精靈的題目、按 OK 寫什麼(照 HSL)
+  wizard.py            DUT 屬性表單(讀得到的精靈 + 條件式反推補洞);→ ACQUA 變數的規則(dut_writes)
   testplans.py         計畫的本地儲存(plans/*.json)
   crane.py             ⭐ 機構橋接:只送擺位 ID 給 MCC;沒設 MCC 時假裝送出(mock)
   setupcoord.py        ⭐ 擺位協調:切換點 -> MCC 作業、等到位、失敗時暫停(Retry/Skip/Stop)
+  hwplan.py            硬體設定以 MMD 為單位:哪個資料夾用哪組、繼承、哪幾筆前面要切
   labcore.py           ⭐ labCORE 麥克風供電:ACQUA 不管這塊,只能我們管
   prefs.py             每個資料庫上次用什麼(prefs.json)
   runlog.py            執行紀錄(runs/current.json)
@@ -140,13 +322,16 @@ templates/
   _leaveguard.html     離站提醒(兩頁共用,頁面只給 window.__isBusy)
   _nav.html            側邊欄 + 抽屜(含「清除殘留」)
   _gate.html           開頁前的就緒檢查
-  index.html           測項選擇
-  plans.html           執行序列
+  _dutprops.html       ⭐ DUT 屬性編輯器(兩頁共用;一個 values 模型,切換精靈不丟答案)
+  index.html           測試執行:挑測項、DUT 屬性、存成計畫、單次執行
+  plans.html           計畫編輯器(DUT 屬性 + 擺位切換點)與執行序列
   home.html            入口
 tools/
   check_context.py     上下文一致性檢查
   check_ui.py          前端與路由的機械化盤點
+  test_sop.py          ⭐ 實機 SOP 驗證:對目前專案真的跑幾筆,檢查流程的不變條件
   test_nonblocking.py  ⭐ 量測進行中 UI 還能不能用(會真的跑一次量測)
+  live_client.py       上面兩支共用:打服務 API、從目前專案挑測項(不寫死 row_id)
   fake_mcc.py          照 docs/MCC_MOTION_API.md 回應的假 MCC,可以單獨跑
   export_acqua_scripts.py  把資料庫裡的 ACQUA Python 腳本解出來(只讀)
   test_resolve.py      跨庫測項對應
@@ -158,6 +343,11 @@ tools/
 tests/                 pytest 單元測試(不用 ACQUA、不用 MCC)
   test_crane.py        HttpCrane 對假 MCC、MockCrane
   test_setupcoord.py   切換點存取、資料夾交界、Retry/Skip/Stop、預檢
+  test_hwplan.py       硬體設定:繼承、只在不同時切、ACQUA 自己指定的不切、切不到就標記、跑完切回
+  test_condeval.py     條件式語意(Relation 6/7 以測項標題校準)
+  test_classify.py     測項分類:原始碼優先、標題清單備援、Info = 說明文件
+  test_winwatch.py     視窗規則(內建與 config.example.json 要一致)、Delphi 按鈕、按不到改問人
+  test_dutprops.py     DUT 屬性寫什麼 / 不寫什麼、讀回比對、開跑前的條件檢查
 acqua_scripts/
   SETUP_AUTOMATION_PLAN.md  擺位自動化的計畫書與進度(前半是舊的標籤版本,看最後的變更紀錄)
   其他 *.py            從資料庫匯出、加了說明的 ACQUA 腳本範例(見該資料夾 README)
@@ -275,8 +465,12 @@ API 見 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md)。
 | 機構預設是 mock | `.env` 沒設 `ACQUA_SETUP_CONTROLLER` 時不發 HTTP,只在 log 印出本來會送的內容(`crane.py`)。設了就走 `HttpCrane` 打 MCC,但 MCC 還要改成收 `{setup_id}` |
 | 直接在 ACQUA 按開始不會換擺位 | 擺位只在從網頁開跑時切換 |
 | 條件式的數值比較未驗證 | `Relation` 2/3/4 的語意是推的,`condeval.py` 有標出來 |
+| 預測不是 ACQUA 本身 | 精靈「寫什麼」是照抄的(準);「條件擋不擋」是我們照條件式自己算的(Relation / Action 的語意從資料反推,用測項標題當標準答案校準;Relation 6 / 7 在 2026-12-22 發現寫反、已用五個資料庫 776 筆對過改正;「上層先決定」也是推的)。算錯時的後果有兜底:ACQUA 開「No measurements started…」→ 監看器按掉、這筆記成沒結果、整批繼續 |
+| BGN Wizard 讀不到題目 | 它自己畫視窗(`run_bgn_wizard_gui`),只能從條件式反推 `BGNSoftware` 等變數 |
+| 條件要用的量測值 | 例如 `Lvl_CodedUS_MAX`,由前面的測項算出來。開跑前只能警告,同一批沒有產生它的測項時,ACQUA 會開「Variable … does not exist」等人 |
 | 中止擋不住在途的那一筆 | 中止是「不送下一筆」。只剩一筆在跑時按下去會等它跑完 |
-| 供電不符只會記錄不會擋 | `labcore.mismatch()` 算得出來,但還沒接進 `/api/run` 的前置檢查 |
+| 硬體條件不對只標記不擋 | 量測中會抓到(見 SOP),標成 `hw_warn`,但**不會中止**:閒置時的接線不是量測時的接線,開跑前沒辦法事先判斷;要擋只能在量測已經開始之後 |
+| 過夜沒人回答的對話框 | 「問人」的視窗沒人按,那一筆會等滿 `item_timeout_sec` 才停下整批。要縮短就調小這個值 |
 
 ---
 
@@ -290,8 +484,32 @@ API 見 [docs/MCC_MOTION_API.md](docs/MCC_MOTION_API.md)。
 | `MicCardSettings` 供電 / 極化電壓 | **我們** | ACQUA 完全不碰 |
 | `usbaudio` USB 音訊參數 | **我們** | ACQUA 完全不碰 |
 
-哪一組設定由 SQL 的 `MMDSettings`(型別 14 = `Hardware_Configuration_Setting`)
-決定,**ACQUA 執行時會自己套用,自動化不需要插手** —— 插手反而會被它還原。
+哪一組設定:資料夾在 ACQUA 裡自己指定了(SQL `MMDSettings`,型別 14 =
+`Hardware_Configuration_Setting`)就用它的;沒指定(Global Setting —— SP2 Speakerphone
+155 個資料夾全部都是)就用**整體使用中的那一組**,而那一組 COM 切得到。
+
+### 以 MMD 為單位選硬體設定
+
+計畫編輯器裡每個資料夾標題右邊有「🔌 hardware」:選一組,這個資料夾**和它底下的
+子資料夾**都用它(子資料夾可以再各自指定)。沒指定 = 不動,沿用當下那一組。
+
+跑的時候(acqua/hwplan.py、backend_base.apply_hardware):
+
+| 步驟 | 做什麼 | 失敗時 |
+|---|---|---|
+| 開跑前 | 計畫用到的名稱 ACQUA 裡都要有 | 有一個沒有 → **整批不開跑**(設定錯,過夜跑下去全部白量) |
+| 開跑前 | 資料夾在 ACQUA 裡自己指定了 → ACQUA 會用它的 | 不切,log 講清楚;畫面上顯示「(ACQUA)」 |
+| 跨進要換的資料夾 | 切整體那一組,**讀回比對** | 重試一次;還是不對就照跑,但到下一次切成功前每一筆結果都標「硬體設定沒切到」,摘要再列一次 |
+| 跑完 | 切回開跑前那一組 | 切不回 → log 警告 |
+
+✅ 2026-12-22 SP2 實機:切換 < 1 秒、讀回正確;labCORE 接線跟著變(7 → 6 → 5 條)、
+切回來完全一樣;實跑兩個資料夾兩組設定,第一筆在 `Teams_chamber_v5` 下訊號真的走
+通道 4 與 2(原本那組只用 2),跑完自動切回原本那組;不存在的名稱 → 409、一筆都沒送。
+
+⚠️ 換了接線,**供電不會跟著換**(見上表)。切到用通道 3/4 的設定時,那一組的極化電壓
+要另外開,不然結果會被標成「硬體條件不對」。
+⚠️ 硬體設定跟測項不搭時 ACQUA 可能開對話框(實測 `Missing Associations`:
+「Turning device columns with no association found」),目前沒有規則 → 停下來問人。
 
 但供電那塊沒人管,而且**設錯不會報錯**:實測把 Ch1&2 的極化電壓關掉再跑,
 ACQUA 照樣回報 `PASS`,資料卻是廢的。更危險的是載入 `Teams_chamber_v5` 這類
@@ -341,23 +559,24 @@ ACQUA 照樣回報 `PASS`,資料卻是廢的。更危險的是載入 `Teams_cham
 
 ## 檢查程式
 
-沒有測試框架,每支都是可以直接跑的腳本,回傳碼 0 = 通過:
+單元測試用 pytest(`pip install -r requirements-dev.txt`),其餘是可以直接跑的腳本,
+回傳碼 0 = 通過:
 
 ```bash
 # 不需要 ACQUA、資料庫或服務
+.venv\Scripts\python.exe -m pytest tests -q        # 擺位協調、MCC 橋接、視窗規則
 .venv\Scripts\python.exe tools\check_context.py    # 上下文一致性
 .venv\Scripts\python.exe tools\check_ui.py         # 前端與路由的機械化盤點
-.venv\Scripts\python.exe tools\test_setupflow.py   # 擺位流程(真的協調器 + 模擬後端)
-.venv\Scripts\python.exe tools\test_mcc_jobs.py    # 換擺位交給 MCC(真的 HttpCrane + 假 MCC)
 
-# 要先起服務(mock 或 com 都可以)
-.venv\Scripts\python.exe tools\test_hook_bridge.py # ACQUA 掛鉤的外部半邊
-
-# 要接真的 ACQUA,而且已經開好一個專案
+# 要接真的 ACQUA(服務用 --backend com 起來),而且已經開好專案與 DUT
+.venv\Scripts\python.exe tools\test_sop.py         # ⭐ SOP:真的跑 3 筆,驗流程的不變條件
 .venv\Scripts\python.exe tools\test_nonblocking.py # 量測中 UI 還能不能用
 .venv\Scripts\python.exe tools\test_resolve.py     # 跨庫測項對應
 .venv\Scripts\python.exe tools\test_selfheal.py    # 專案樹變動後的自我校正
 ```
+
+> 改了視窗規則、逐項執行、結果紀錄這幾塊,單元測試過了還不夠 —— 一定要跑一次
+> `test_sop.py`。它抓的是「ACQUA 沒照我們以為的方式動」,那是單元測試永遠測不到的。
 
 會抓什麼:
 
@@ -365,9 +584,20 @@ ACQUA 照樣回報 `PASS`,資料卻是廢的。更危險的是載入 `Teams_cham
 - JS 取用的 id 是否存在、按鈕是否有人接、fetch 的路由是否存在
 - worker 命令兩個 backend 是否都實作
 - 切換專案的防線是否還在
-- 擺位:有標就移、資料夾繼承、名稱找不到照常量、已在位置不白跑、機構出錯分開記,
-  而且警告活到最後(結果、摘要、runlog、跑完的訊息)—— `test_setupflow` 用真的程式碼跑,
-  不是另寫一份規則來比對
+- 擺位:切換點任何一筆前面都能放、對不上時往下移、失敗時 Retry / Skip / Stop、
+  警告活到最後 —— `tests/test_setupcoord.py` 測的是真的 `setupcoord`,不是另寫一份規則
+- 視窗規則:提示窗按 OK、結果窗關掉、對話框問人、按不到改問人、內建規則與範本設定一致
+  —— `tests/test_winwatch.py`
+- DUT 屬性:照 HSL 規則寫 / 刪、反推的沒勾寫 False、量測產生的不碰、讀回比對、
+  上層先決定、條件會擋的與缺變數的不送 —— `tests/test_dutprops.py`
+- 腳本:會不會開視窗(tkinter / questionnaire / 經由變數呼叫的 MessageBoxW)、從 zip 取出、
+  官方 DUT 精靈的題目與灰掉規則、內嵌在 .aqs 的腳本、f-string 與具名常數的題目、
+  「每條非錯誤分支都問 = 一定」、HSL 函式分級 —— `tests/test_scriptwiz.py`(用 `acqua_scripts/` 的副本)
+- 測項分類:原始碼優先、標題清單只是備援、Info 標成說明文件 —— `tests/test_classify.py`
+- 條件式:勾了 3.5 m 才跑 3.5 m、Premium 要求才跑 Premium(Relation 6/7)—— `tests/test_condeval.py`
+- 硬體設定以 MMD 為單位:子資料夾繼承、只在不同時切、ACQUA 自己指定的不切、切不到照跑但每筆標記、跑完切回 —— `tests/test_hwplan.py`(流程走模擬後端,跟真機同一支 `apply_hardware`)
+- 換資料庫前:這個庫讀不讀得懂 —— `tools/audit_scripts.py`
+- 整條 SOP 在真的 ACQUA 上的不變條件 —— `tools/test_sop.py`
 
 > 這些檢查是被真實 bug 逼出來的。舉例:區間替換不小心刪掉 `renderBlocking()`,
 > 頁面照樣載入,直到有人按下去才炸。括號平衡、語法檢查都查不出這種洞。
@@ -391,8 +621,9 @@ ACQUA 照樣回報 `PASS`,資料卻是廢的。更危險的是載入 `Teams_cham
 | `setup_controller` | 換擺位最長等多久(位址放 `.env`) |
 | `report` | 報告暫存資料夾、報告選取方式 |
 | `metadata` | 開跑時寫進量測物件的欄位 |
-| `blocking_windows` | 哪些視窗自動關、哪些要問人 |
-| `manual_items` | 哪些測項需人工(標題或萬用字元)—— 少了它,自動勾選會把會跳精靈的測項也勾進去 |
-| `wizard_scopes` | 網頁精靈裡,每個 ACQUA 精靈對應哪些變數 |
+| `blocking_windows` | 量測中 ACQUA 開的視窗怎麼處理(按 OK / 關掉 / 問人),見「視窗監看器」 |
+| `manual_items` | **備援**:讀不到腳本原始碼時(模擬、沒有 SQL)才用的「需人工」標題清單。平常看原始碼 |
+| `manual_items.document_smd_types` | 只顯示說明文件的測項(Info…)的 SMDType(預設 34)。ACQUA 對它回 Done、不存結果、不量訊號 → 不附硬體警告,`test_sop.py` 也不挑它 |
+| `wizard_scopes` | 只給讀不到題目的精靈(BGN Wizard):點它的「⋯」時顯示哪些前綴的變數 |
 
 `prefs.json`(自動產生)記每個資料庫上次用的專案與 DUT,連線後會自動接回去。

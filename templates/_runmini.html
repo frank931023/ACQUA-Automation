@@ -58,14 +58,14 @@
   // 點一下要回到「原本那個進度視窗」,而不是跳頁 ——
   // 跳頁會讓人失去正在看的東西(序列的日誌、剛才的設定)。
   // 宿主頁面可以提供 window.__miniRestore 把自己的視窗打開;
-  // 沒有的話才退回導覽到測項選擇頁。
+  // 沒有的話才退回導覽到序列頁(執行都在那裡)。
   box.onclick = () => {
     if (typeof window.__miniRestore === 'function') {
       window.__miniRestore();
       box.classList.remove('on');
       return;
     }
-    location.href = '/acqua/';
+    location.href = '/acqua/plans';           // 執行都在序列頁
   };
   box.title = 'Click to expand';
 

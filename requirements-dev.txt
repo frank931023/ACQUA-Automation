@@ -1,0 +1,4 @@
+# 測試用(tests/ 的 pytest 單元測試)。服務本身不需要。
+#     .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+-r requirements.txt
+pytest==8.4.2

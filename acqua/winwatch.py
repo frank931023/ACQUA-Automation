@@ -3,14 +3,28 @@
 
 為什麼需要這個
 ──────────────
-ACQUA 跑到某些測項會開視窗等人操作。實測確認有 **三種** class:
+ACQUA 跑到某些測項會開視窗等人操作。依**在一筆量測裡的角色**分四種
+(class 是 Delphi / Tcl / Win32 的視窗類別,跟介面語言無關):
 
-    TfrmDocViewer   (Delphi)   Info 說明文件
-    TkTopLevel      (Tcl/Tk)   DUT & Measurement Wizard / BGN Wizard / Hardware options
-    #32770          (Win32)    'Missing Associations' 等標準對話框
-                               —— 這個在 StartMeasurements **一開始**就跳,
-                                  不處理的話整批完全不動、連 OnBeginMeasurements
-                                  都不會發,看起來像 COM 壞掉
+    TfrmDocViewer   量測**前**   SMD 附的提示文件(「Delay measurement. The analysis
+                                window length is 1100 ms.」這種),也是 Info 測項的內容。
+                                按鈕 OK / Cancel —— **OK 才會量,Cancel 或關窗 = 取消這筆量測**
+    TfrmResultView  量測**後**   「测试结果」結果摘要(Delay -1228.8 ms Ok …),按鈕「关闭」。
+                                ACQUA 要等它關掉才發結果事件、才肯接下一筆
+    TkTopLevel      隨時         Tcl/Tk 精靈:DUT & Measurement Wizard / BGN Wizard / Hardware options
+    #32770          隨時         Win32 標準對話框:'Missing Associations'、ACQUA 自己的
+                                'Access violation' 錯誤…… —— 不處理的話整批完全不動。
+                                同一個 class 角色不同時用內文分辨(規則的 message):
+                                「No measurements started because no relevant condition
+                                evaluated True」= ACQUA 的條件擋下這一筆 → 按確定
+
+2026-12-19 實機重測(ZoomRooms `7.1.1 Send path - delay`)踩到的:
+    ・舊規則把 TfrmDocViewer 一律 WM_CLOSE(以為只有 Info 測項會開它)
+      → ACQUA 回 "Measurement cancelled by user",那筆被記成 NoResult,
+        log 還寫「這類測項通常不產生資料」。過夜跑等於安靜地丟資料。
+    ・TfrmResultView 沒有規則 → 卡到單筆逾時(900 秒)。
+    ・ACQUA 的按鈕是 Delphi 的 TButton,不是 Win32 的 Button,舊的
+      找按鈕 / 按按鈕只認 Button → 網頁上看到的視窗沒有任何按鈕可按。
 
 實測(2026-08-17 / 08-20)確認:**這些視窗開著的時候 `IsMeasuring` 是 True,
 但一個 COM 事件都不會發。** 所以「等事件 + 逾時」的寫法永遠等不到東西 ——
@@ -36,14 +50,17 @@ ACQUA 跑到某些測項會開視窗等人操作。實測確認有 **三種** cl
 不再前進。已驗證兩次有效,而且停得很乾淨。要真正中止仍需在 ACQUA 視窗上操作
 (例如 'Missing Associations' 的「取消」鈕 —— 實測 0.3 秒整批就停了)。
 
-處理策略刻意分兩種
-──────────────────
-    Info 文件   → 自動關。它沒有量測內容(OnEvent 會說 "No data to store"),
-                  關掉零風險。
-    互動精靈    → **不自動關**,推到 UI 問人。關掉精靈可能等於「取消」,
-                  會改變接下來跑什麼 —— 不該由程式自作主張。
+處理策略:照著角色做「人在旁邊會做的那一個動作」
+────────────────────────────────────────────────
+    量測前的提示   → 按 OK(確認,繼續量)。絕不關窗 —— 關窗就是取消
+    量測後的結果   → 把內容記進 log(那是這筆的佐證),再關掉
+    精靈 / 對話框  → **不自作主張**,推到 UI 問人。關掉精靈可能等於「取消」,
+                     錯誤對話框代表 ACQUA 狀態可疑 —— 都該由人決定
+    其他 ACQUA 視窗 → 量測中冒出來、沒有規則的 Tfrm* 一律問人(見最後一條規則)。
+                     沒規則的視窗以前會讓那一筆安靜地卡到逾時
 
 規則放在 config.json 的 blocking_windows,之後冒出新的對話框加一行即可。
+按鈕可以給多個候選字(不同語言的 ACQUA),依序找第一個存在的。
 """
 from __future__ import annotations
 
@@ -69,38 +86,73 @@ NEVER_CLOSE = {
 }
 
 DEFAULT_RULES = [
-    {"class": "TfrmDocViewer", "title": "*", "action": "close",
-     "note": "Info 說明文件 —— 沒有量測內容,自動關"},
+    {"class": "TfrmDocViewer", "title": "*", "action": "click",
+     "button": ["OK", "确定", "確定"],
+     "note": "量測前的提示文件 —— 按 OK 繼續量(關窗 = 取消這筆量測)"},
+    {"class": "TfrmResultView", "title": "*", "action": "close",
+     "note": "量測後的結果摘要 —— 內容記進 log 後關掉,ACQUA 才會發結果事件"},
     {"class": "TkTopLevel", "title": "*Wizard*", "action": "ask",
      "note": "互動精靈 —— 關掉可能等於取消,問過再說"},
     {"class": "TkTopLevel", "title": "*", "action": "ask",
      "note": "其他 Tcl/Tk 對話框(例如 Hardware options)"},
+    # 用內文分辨角色(標題只是「错误」/ "Error",跟語系有關;這句 ACQUA 沒翻譯)。
+    # 實測 2026-12-20:逐項送也會評估條件,條件說不跑就開這個框,只有一顆確定。
+    {"class": "#32770", "title": "*", "message": "*no relevant condition evaluated True*",
+     "action": "click", "button": ["OK", "确定", "確定"],
+     "note": "ACQUA 的條件把這一筆擋下(沒有量測)。開跑前的檢查本來就會先排除"
+             "這種測項,出現代表預測漏了 —— 按確定,這一筆記成沒結果,整批繼續"},
     # #32770 是 Windows 標準對話框 class。實測 StartMeasurements 一開始就會跳
     # 'Missing Associations'(量測物件沒有欄位關聯),按「取消」會整批中止。
     # 一律問人 —— 自動按「Ignore」等於默許用有問題的設定往下跑。
     {"class": "#32770", "title": "*", "action": "ask",
      "note": "ACQUA 的標準對話框 —— 內容與按鈕會一起回報"},
+    # 最後一道網:沒有規則的 ACQUA 表單。主視窗那幾個在 NEVER_CLOSE,不會被問。
+    {"class": "Tfrm*", "title": "*", "action": "ask",
+     "note": "沒有規則的 ACQUA 視窗 —— 問人,並請在 blocking_windows 補一條規則"},
 ]
 
 # ACQUA 的行程名(小寫比對)
 ACQUA_EXE = {"acqua6.exe", "acqualyzer.exe", "acqua.exe"}
 
+#: 按鈕的視窗類別。ACQUA 是 Delphi 寫的,它的按鈕是 TButton / TBitBtn,
+#: 不是 Win32 的 Button —— 只認 Button 的話 ACQUA 的視窗一顆按鈕都找不到。
+BUTTON_CLASSES = {"button", "tbutton", "tbitbtn"}
+#: 放訊息文字的視窗類別。TRichEdit 是 TfrmResultView 的結果內容。
+TEXT_CLASSES = {"static", "edit", "tedit", "tmemo", "trichedit",
+                "richedit20w", "richedit50w", "tstatictext"}
+
 
 def acqua_pids():
-    """目前 ACQUA 相關行程的 PID。抓不到就回空集合(代表不限定行程)。"""
-    try:
-        import win32com.client
-        wmi = win32com.client.GetObject("winmgmts:")
-        out = set()
-        for p in wmi.ExecQuery("SELECT ProcessId, Name FROM Win32_Process"):
-            try:
-                if str(p.Name).lower() in ACQUA_EXE:
-                    out.add(int(p.ProcessId))
-            except Exception:                           # noqa: BLE001
-                continue
-        return out
-    except Exception:                                   # noqa: BLE001
+    """目前 ACQUA 相關行程的 PID。抓不到就回空集合。
+
+    直接用 Win32 列行程,不走 WMI:WMI 是 COM,偶爾在某條執行緒上丟例外,
+    以前被吞掉變成「沒有 ACQUA」—— 開跑前的閘門就這樣靜靜放行。
+    OpenProcess 只要 QUERY_LIMITED_INFORMATION,跨使用者也拿得到名稱。
+    """
+    if not _WIN32:
         return set()
+    import ctypes
+    import os
+    from ctypes import wintypes
+    k32 = ctypes.windll.kernel32
+    out = set()
+    try:
+        pids = win32process.EnumProcesses()
+    except Exception:                                   # noqa: BLE001
+        return out
+    for pid in pids:
+        h = k32.OpenProcess(0x1000, False, int(pid))     # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            continue
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            n = wintypes.DWORD(1024)
+            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+                if os.path.basename(buf.value).lower() in ACQUA_EXE:
+                    out.add(int(pid))
+        finally:
+            k32.CloseHandle(h)
+    return out
 
 
 def list_windows(pids=None):
@@ -147,9 +199,8 @@ def dialog_controls(hwnd):
 
     def cb(h, _):
         try:
-            out.append({"hwnd": h,
-                        "cls": win32gui.GetClassName(h),
-                        "text": win32gui.GetWindowText(h)})
+            cls = win32gui.GetClassName(h)
+            out.append({"hwnd": h, "cls": cls, "text": _control_text(h, cls)})
         except Exception:                               # noqa: BLE001
             pass
         return True
@@ -161,42 +212,173 @@ def dialog_controls(hwnd):
     return out
 
 
+def _control_text(hwnd, cls):
+    """控制項的文字。
+
+    GetWindowText 對**別的行程**的視窗只回標題,不會去問文字框的內容 ——
+    ACQUA 結果視窗(TRichEdit)用它讀永遠是空字串。文字類控制項改送
+    WM_GETTEXT,而且用 SendMessageTimeout:ACQUA 沒回應時不能把監看器卡死。
+    """
+    if cls.lower() not in TEXT_CLASSES:
+        return win32gui.GetWindowText(hwnd)
+    import ctypes
+    from ctypes import wintypes
+    send = ctypes.windll.user32.SendMessageTimeoutW
+    send.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                     wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    res = ctypes.c_size_t(0)
+    flags, wait_ms = 0x0002, 500                        # SMTO_ABORTIFHUNG
+    if not send(hwnd, win32con.WM_GETTEXTLENGTH, 0, 0, flags, wait_ms, ctypes.byref(res)):
+        return ""
+    n = min(int(res.value), 8000)
+    if n <= 0:
+        return ""
+    buf = ctypes.create_unicode_buffer(n + 1)
+    if not send(hwnd, win32con.WM_GETTEXT, n + 1, ctypes.cast(buf, ctypes.c_void_p).value,
+                flags, wait_ms, ctypes.byref(res)):
+        return ""
+    return buf.value
+
+
+def _is_button(cls):
+    return cls.lower() in BUTTON_CLASSES
+
+
 def dialog_buttons(hwnd):
-    """對話框上的按鈕文字清單。"""
+    """對話框上的按鈕文字清單(Win32 Button 與 Delphi TButton / TBitBtn)。"""
     return [c["text"] for c in dialog_controls(hwnd)
-            if c["cls"].lower() == "button" and c["text"]]
+            if _is_button(c["cls"]) and c["text"]]
 
 
 def dialog_message(hwnd):
-    """對話框的訊息文字(按鈕以外的靜態文字,串起來)。"""
-    parts = [c["text"] for c in dialog_controls(hwnd)
-             if c["cls"].lower() in ("static", "edit") and c["text"]]
+    """對話框的訊息文字(按鈕以外的文字控制項,串起來)。
+
+    Windows 的 TaskDialog(ACQUA 的 'Access violation'、'Delay < 0, can't
+    compensate delay.' 都是)把文字畫在 DirectUIHWND 裡,不是子控制項,
+    要從無障礙介面(MSAA)讀 —— 不讀的話網頁上只看得到標題「警告」。
+    """
+    controls = dialog_controls(hwnd)
+    parts = [c["text"].strip() for c in controls
+             if c["cls"].lower() in TEXT_CLASSES and c["text"].strip()]
+    for c in controls:
+        if c["cls"] == "DirectUIHWND":
+            parts += _accessible_texts(c["hwnd"])
     return "\n".join(parts)
 
 
+#: MSAA 的 ROLE_SYSTEM_STATICTEXT;IAccessible 的 dispid(oleacc.h)
+_ROLE_TEXT = 41
+_DISPID_CHILDCOUNT, _DISPID_CHILD, _DISPID_NAME, _DISPID_ROLE = -5001, -5002, -5003, -5006
+
+
+def _accessible_texts(hwnd):
+    """視窗裡所有「靜態文字」元素的內容(MSAA)。讀不到回 []。不丟例外。"""
+    try:
+        import ctypes
+        import uuid
+        import pythoncom
+        from .sqlcat import _ensure_com
+        _ensure_com()
+
+        iid = (ctypes.c_ubyte * 16).from_buffer_copy(
+            uuid.UUID("{00020400-0000-0000-C000-000000000046}").bytes_le)   # IID_IDispatch
+        ptr = ctypes.c_void_p()
+        if ctypes.windll.oleacc.AccessibleObjectFromWindow(
+                hwnd, ctypes.c_long(-4), ctypes.byref(iid), ctypes.byref(ptr)) or not ptr.value:
+            return []                                                     # -4 = OBJID_CLIENT
+        root = pythoncom.ObjectFromAddress(ptr.value, pythoncom.IID_IDispatch)
+    except Exception:                                   # noqa: BLE001
+        return []
+
+    def get(obj, dispid, *args):
+        try:
+            return obj.Invoke(dispid, 0, pythoncom.DISPATCH_PROPERTYGET, 1, *args)
+        except Exception:                               # noqa: BLE001
+            return None
+
+    out = []
+
+    def walk(obj, depth):
+        n = get(obj, _DISPID_CHILDCOUNT)
+        for i in range(1, (n if isinstance(n, int) else 0) + 1):
+            child = get(obj, _DISPID_CHILD, i)
+            if not hasattr(child, "Invoke"):
+                continue
+            name = get(child, _DISPID_NAME, 0)
+            if get(child, _DISPID_ROLE, 0) == _ROLE_TEXT and name and str(name).strip():
+                out.append(str(name).strip())
+            if depth < 4:
+                walk(child, depth + 1)
+
+    walk(root, 0)
+    return out
+
+
+def _label(text):
+    """按鈕字去掉快速鍵記號(&OK → OK)再比對。"""
+    return str(text or "").replace("&", "").strip()
+
+
 def click_button(hwnd, text):
-    """按下對話框上文字符合的按鈕。text 支援萬用字元。"""
+    """按下對話框上文字符合的按鈕。
+
+    text 可以是一個字串(支援萬用字元)或候選清單 —— 清單依序找,
+    按下**第一個存在的**。不同語言的 ACQUA 按鈕字不同,所以規則給多個候選。
+    """
     if not _WIN32:
         return False
-    for c in dialog_controls(hwnd):
-        if c["cls"].lower() != "button" or not c["text"]:
-            continue
-        if c["text"] == text or fnmatch.fnmatch(c["text"], text):
-            try:
-                win32gui.SendMessage(c["hwnd"], win32con.BM_CLICK, 0, 0)
-                return True
-            except Exception:                           # noqa: BLE001
-                return False
+    wants = [text] if isinstance(text, str) else list(text or [])
+    buttons = [c for c in dialog_controls(hwnd) if _is_button(c["cls"]) and c["text"]]
+    for want in wants:
+        for c in buttons:
+            have = _label(c["text"])
+            if have == _label(want) or fnmatch.fnmatch(have, _label(want)):
+                try:
+                    win32gui.SendMessage(c["hwnd"], win32con.BM_CLICK, 0, 0)
+                    return True
+                except Exception:                       # noqa: BLE001
+                    return False
     return False
 
 
+def leftover_windows(rules=None):
+    """ACQUA 現在有沒有開著、**需要處理**的視窗(符合規則、不是 ignore)。
+
+    開跑前的閘門用:一個殘留的錯誤對話框代表 ACQUA 狀態可疑,
+    帶著它開跑的結果不能信。抓不到 ACQUA 行程就回空 —— 不能退回掃全系統。
+    回傳 [{hwnd, cls, title, buttons, message}]。
+    """
+    pids = acqua_pids()
+    if not pids:
+        return []
+    out = []
+    for win in list_windows(pids):
+        if win["cls"] in NEVER_CLOSE:
+            continue
+        rule = match_rule(win, rules or DEFAULT_RULES)
+        if not rule or rule.get("action") == "ignore":
+            continue
+        out.append(dict(win, buttons=dialog_buttons(win["hwnd"]),
+                        message=dialog_message(win["hwnd"])[:300]))
+    return out
+
+
 def match_rule(win, rules):
-    """找出第一條符合的規則。class 與 title 都支援萬用字元。"""
+    """找出第一條符合的規則。class、title、message 都支援萬用字元(不分大小寫)。
+
+    message 是選用的:同一種對話框(#32770)角色不同時,只能靠內文分辨。
+    內文要讀子控制項,所以只在規則真的有寫 message 時才讀,讀過就記在 win 上。
+    """
     for r in rules:
         if not fnmatch.fnmatch(win["cls"], r.get("class", "*")):
             continue
         if not fnmatch.fnmatch(win["title"], r.get("title", "*")):
             continue
+        if r.get("message"):
+            if win.get("message") is None:
+                win["message"] = dialog_message(win["hwnd"]) if win.get("hwnd") else ""
+            if not fnmatch.fnmatch(win["message"].lower(), r["message"].lower()):
+                continue
         return r
     return None
 
@@ -204,21 +386,26 @@ def match_rule(win, rules):
 class WindowWatcher:
     """背景監看 ACQUA 的阻塞視窗。
 
-        w = WindowWatcher(rules, log=print, on_blocked=cb)
+        w = WindowWatcher(rules, log=print, on_change=cb)
         w.start()
         ...  量測進行中  ...
         w.stop()
 
-    on_blocked(info)  在偵測到需要人工決定的視窗時呼叫一次。
-    外部用 w.answer(hwnd, "close" / "ignore") 回覆。
+    on_change(list)   待決清單有變動(多了、被回答、被別人關掉)時呼叫,
+                      參數是目前還在等的視窗,最早的在前。可能同時有好幾個
+                      (例如殘留的錯誤對話框 + 這一筆的提示),不能只記最後一個。
+    外部用 w.answer(hwnd, "close" / "click:<按鈕>" / "ignore") 回覆。
     dry_run=True 時只偵測與回報,絕不真的關視窗 —— 拿來驗規則用。
     """
 
-    def __init__(self, rules=None, log=None, on_blocked=None,
+    #: click 規則按不到按鈕時,重試多久才改成問人
+    CLICK_RETRY_SEC = 3.0
+
+    def __init__(self, rules=None, log=None, on_change=None,
                  poll=0.4, dry_run=False, restrict_to_acqua=True):
         self.rules = list(rules or DEFAULT_RULES)
         self.log = log or (lambda *_a, **_k: None)
-        self.on_blocked = on_blocked
+        self.on_change = on_change
         self.poll = float(poll)
         self.dry_run = bool(dry_run)
         self.restrict = bool(restrict_to_acqua)
@@ -227,6 +414,7 @@ class WindowWatcher:
         self._thread = None
         self._pids = set()
         self._handled = set()          # 已處理過的 hwnd,避免重複動作
+        self._first_seen = {}          # click 規則:第一次看到的時間(重試用)
         self._lock = threading.Lock()
 
         # 目前正在等人回答的視窗 {hwnd: info}
@@ -282,19 +470,40 @@ class WindowWatcher:
             ok = click_button(info["hwnd"], label)
             self.log(f"[winwatch] {'已按下' if ok else '找不到按鈕'} {label!r}"
                      f" @ {info['title']!r}", "info" if ok else "warn")
+            if not ok:                      # 沒按到 = 視窗還在等,放回去
+                with self._lock:
+                    self.pending[int(hwnd)] = info
+            self._changed()
             return ok
         if action == "close":
             self._close(info, why="使用者選擇關閉")
+            self._changed()
             return True
         self.log(f"[winwatch] 保留視窗:{info['title']}")
+        self._changed()
         return True
 
     def snapshot(self):
-        """給 UI 用:目前有哪些視窗在擋。"""
+        """給 UI 用:目前有哪些視窗在擋,最早的在前。"""
         with self._lock:
-            return list(self.pending.values())
+            return sorted(self.pending.values(), key=lambda i: i.get("since", 0))
 
     # ── 內部 ────────────────────────────────────
+    def _changed(self):
+        if self.on_change:
+            try:
+                self.on_change(self.snapshot())
+            except Exception:                           # noqa: BLE001
+                pass
+
+    def _note_content(self, info):
+        """動手之前把視窗內容記進 log —— 結果視窗的內容就是這一筆的佐證,
+        關掉之後就再也看不到了。"""
+        msg = dialog_message(info["hwnd"])
+        if msg:
+            flat = " | ".join(x.strip() for x in msg.splitlines() if x.strip())
+            self.log(f"[winwatch]   內容:{flat[:300]}")
+
     def _close(self, info, why=""):
         if info["cls"] in NEVER_CLOSE:
             self.log(f"[winwatch] 拒絕關閉主視窗 {info['cls']}", "warn")
@@ -303,6 +512,7 @@ class WindowWatcher:
             self.log(f"[winwatch] (dry-run)本來會關:[{info['cls']}] {info['title']!r}")
             self.closed.append(info)
             return True
+        self._note_content(info)
         try:
             win32gui.PostMessage(info["hwnd"], win32con.WM_CLOSE, 0, 0)
             self.closed.append(info)
@@ -312,6 +522,21 @@ class WindowWatcher:
         except Exception as exc:                        # noqa: BLE001
             self.log(f"[winwatch] 關閉失敗 {info['title']!r}:{exc}", "warn")
             return False
+
+    def _click(self, win, rule):
+        """規則指定要按的按鈕。按不到就改成問人 —— 不能默默放著讓它卡到逾時。"""
+        label = rule.get("button") or ""
+        if self.dry_run:
+            self.log(f"[winwatch] (dry-run)本來會按 {label!r} @ [{win['cls']}] {win['title']!r}")
+            return True
+        info = dict(win, rule=rule)
+        self._note_content(info)
+        ok = click_button(win["hwnd"], label) if label else False
+        self.log(f"[winwatch] {'已按下' if ok else '按不到'} {label!r}"
+                 f" @ [{win['cls']}] {win['title']!r}"
+                 + (f" —— {rule.get('note')}" if ok and rule.get("note") else ""),
+                 "info" if ok else "warn")
+        return ok
 
     def _loop(self):
         n = 0
@@ -363,16 +588,19 @@ class WindowWatcher:
 
             elif action == "click":
                 # 規則直接指定要按哪顆按鈕(給已知安全的對話框用)
+                # 按不到時先重試:視窗剛出現時子控制項可能還沒建好。
+                # 過了 CLICK_RETRY_SEC 還按不到,就改成問人 —— 不能讓它卡到逾時。
                 if key in self._handled:
                     continue
-                self._handled.add(key)
-                label = rule.get("button", "")
-                ok = click_button(win["hwnd"], label) if label else False
-                self.log(f"[winwatch] {'已按下' if ok else '按不到'} {label!r}"
-                         f" @ [{win['cls']}] {win['title']!r}",
-                         "info" if ok else "warn")
+                first = self._first_seen.setdefault(key, time.monotonic())
+                if self._click(win, rule):
+                    self._handled.add(key)
+                elif time.monotonic() - first < self.CLICK_RETRY_SEC:
+                    continue
+                else:
+                    action = "ask"
 
-            elif action == "ask":
+            if action == "ask":
                 with self._lock:
                     if win["hwnd"] in self.pending:
                         continue
@@ -387,16 +615,20 @@ class WindowWatcher:
                 btn = ("  按鈕:" + " / ".join(info["buttons"])) if info["buttons"] else ""
                 self.log(f"[winwatch] ⏸ ACQUA 開了視窗在等人:"
                          f"[{win['cls']}] {win['title']!r}{btn}", "warn")
-                if self.on_blocked:
-                    try:
-                        self.on_blocked(info)
-                    except Exception:                   # noqa: BLE001
-                        pass
+                self._changed()
 
-        # 視窗被關掉(不管是誰關的)就從待決清單移除
+        # 視窗不見了(不管是誰關的)就從待決清單移除,而且**忘掉處理過它** ——
+        # Delphi 的表單關掉只是隱藏,下一筆會用**同一個 hwnd** 再顯示一次。
+        # 2026-12-19 實測:第 2 筆的 TfrmResultView 跟第 1 筆同一個 hwnd,
+        # 還記著「處理過了」就永遠不會再關,那一筆卡到逾時。
         with self._lock:
-            for h in [h for h in self.pending if h not in alive]:
+            gone = [h for h in self.pending if h not in alive]
+            for h in gone:
                 self.pending.pop(h, None)
+            self._handled = {k for k in self._handled if k[0] in alive}
+            self._first_seen = {k: v for k, v in self._first_seen.items() if k[0] in alive}
+        if gone:
+            self._changed()
 
 
 # ── 自我測試:只看不關 ──────────────────────────────

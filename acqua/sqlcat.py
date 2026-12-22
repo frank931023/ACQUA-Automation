@@ -246,6 +246,10 @@ class SqlCatalog:
         return raw_query(self.server, self.database, sql)
 
     # ── 測項樹 ──────────────────────────────────────
+    def tree(self, project_title=None, project_id=None):
+        """整棵專案樹(含 ConditionalExecution)。說明見 _load_tree。"""
+        return self._load_tree(project_title, project_id)
+
     def _load_tree(self, project_title=None, project_id=None):
         """一次把整棵 TreeItems 撈回來,在 Python 端組樹。
 
@@ -270,7 +274,7 @@ class SqlCatalog:
             SELECT ti.idTreeItem, ti.Title, ti.LeftNode, ti.RightNode,
                    it.name AS ItemType, ti.ConditionalExecution,
                    p.Title AS ProjectTitle,
-                   s.SMDType, s.NeedsRef, s.CreatesRef, s.RefFilename
+                   s.SMDType, s.Number, s.NeedsRef, s.CreatesRef, s.RefFilename
             FROM {_SCHEMA}.TreeItems ti
             JOIN {_SCHEMA}.TItemTypes it ON it.idItemType = ti.rItemType
             JOIN {_SCHEMA}.Projects   p  ON p.idProject   = ti.rProject
@@ -281,6 +285,83 @@ class SqlCatalog:
         for r in rows:
             r["Title"] = (r.get("Title") or "").strip()
         return rows
+
+    def mmd_settings(self, project_id, type_name="Hardware_Configuration_Setting",
+                     tree_rows=None) -> dict:
+        """ACQUA 裡**資料夾自己指定**的設定:{資料夾路徑: 設定名稱}。
+
+        ✅ 2026-12-22 實測:acqua.MMDSettings(rMMDItem → TreeItems、rMMDSettingType →
+           TMMDSettingTypes.Name)。SP2 Speakerphone 155 個 MMD 只有 1 個有自己的
+           設定(圖表),硬體設定一個都沒有 —— 全部用整體的那一組。
+        路徑寫法跟測項的 path 一樣(祖先 + 自己,用「 / 」接),見 acqua/hwplan.py。
+        COM 沒有寫這張表的介面,所以這裡只讀。
+        """
+        safe = str(type_name).replace("'", "''")
+        got = self.query(f"""
+            SELECT m.rMMDItem, m.Title
+            FROM {_SCHEMA}.MMDSettings m
+            JOIN {_SCHEMA}.TMMDSettingTypes st ON st.idMMDSettingType = m.rMMDSettingType
+            JOIN {_SCHEMA}.TreeItems t ON t.idTreeItem = m.rMMDItem
+            WHERE t.rProject = {int(project_id)} AND st.Name = N'{safe}'
+        """)
+        if not got:
+            return {}
+        rows = tree_rows if tree_rows is not None else self._load_tree(project_id=project_id)
+        mmds = sorted((r for r in rows if r["ItemType"] == "IType_MMD"),
+                      key=lambda r: r["LeftNode"])
+        by_id = {int(r["idTreeItem"]): r for r in mmds}
+        out = {}
+        for g in got:
+            me = by_id.get(int(g["rMMDItem"]))
+            if me is None:
+                continue
+            chain = [m["Title"] for m in mmds
+                     if m["LeftNode"] <= me["LeftNode"] and m["RightNode"] >= me["RightNode"]]
+            out[" / ".join(chain)] = str(g.get("Title") or "").strip()
+        return out
+
+    def smd_scripts(self, project_title=None, project_id=None) -> list:
+        """腳本測項的檔案:[{row_id, filename, blob}](.aqs 與 .py,blob 是 zip)。
+
+        ✅ 2026-12-21 實測(MS Teams SP3):腳本 SMD 的原始碼就存在資料庫裡 ——
+           SMDs.rFileCollection → FileCollectionLists → Files → BinData。
+           解開與判讀見 acqua/scriptwiz.py。
+        """
+        if project_id is not None:
+            where = "ti.rProject = %d" % int(project_id)
+        elif project_title:
+            where = "p.Title = N'%s'" % str(project_title).replace("'", "''")
+        else:
+            raise ValueError("project_title or project_id is required")
+        return self.query(f"""
+            SELECT ti.idTreeItem AS row_id, f.Filename AS filename, b.BinData AS blob
+            FROM {_SCHEMA}.TreeItems ti
+            JOIN {_SCHEMA}.Projects p ON p.idProject = ti.rProject
+            JOIN {_SCHEMA}.SMDs s ON s.idSMDItem = ti.idTreeItem
+            JOIN {_SCHEMA}.FileCollectionLists l ON l.rFileCollection = s.rFileCollection
+            JOIN {_SCHEMA}.Files f ON f.idFile = l.rFile
+            JOIN {_SCHEMA}.BinData b ON b.rFile = f.idFile
+            WHERE {where} AND (f.Filename LIKE '%.py' OR f.Filename LIKE '%.aqs')
+        """)
+
+    def project_libraries(self, project_title=None, project_id=None) -> list:
+        """專案附帶的 Python 函式庫(HSL_<版本>.zip):[{filename, blob}]。
+
+        ✅ 2026-12-21 實測:MS Teams 的每個專案都帶一份 HSL_4.2.1.zip(FT_AdditionalProject)。
+           用來判斷腳本呼叫的 HSL 函式會不會開視窗(scriptwiz.library_gui_names)。
+        """
+        if project_id is not None:
+            where = "f.rProject = %d" % int(project_id)
+        elif project_title:
+            where = ("f.rProject IN (SELECT idProject FROM %s.Projects WHERE Title = N'%s')"
+                     % (_SCHEMA, str(project_title).replace("'", "''")))
+        else:
+            raise ValueError("project_title or project_id is required")
+        return self.query(f"""
+            SELECT f.Filename AS filename, b.BinData AS blob
+            FROM {_SCHEMA}.Files f JOIN {_SCHEMA}.BinData b ON b.rFile = f.idFile
+            WHERE {where} AND f.Filename LIKE '%.zip'
+        """)
 
     def list_mobjects(self, project_id=None, project_title=None) -> list:
         """某個專案底下現有的量測物件(DUT)標題。
@@ -336,6 +417,8 @@ class SqlCatalog:
                 "row_id": int(r["idTreeItem"]),
                 "title": title,
                 "smd_type": int(r["SMDType"]) if r.get("SMDType") is not None else -1,
+                # ACQUA 自己的 SMD 編號(SMDs.Number):專案內 1…N,依樹狀順序
+                "number": int(r["Number"]) if r.get("Number") is not None else None,
                 "group": anc[-1] if anc else "",          # 直屬 MMD
                 "path": path,
                 "occ": occ,                               # 同路徑同名的第幾個
@@ -354,19 +437,6 @@ class SqlCatalog:
                    if s in x["title"].lower() or s in x["path"].lower()]
         return out
 
-    def predict_run_set(self, project_title=None, variables=None, project_id=None) -> dict:
-        """預測「照這組變數,StartMeasurements 會跑哪些測項」。
-
-        完全不啟動量測 —— 純粹讀 TreeItems.ConditionalExecution 自己算。
-        詳見 acqua/condeval.py 的語意說明與未確定之處。
-        """
-        from .condeval import predict
-        rows = self._load_tree(project_title, project_id)
-        for r in rows:
-            r["ConditionalExecution"] = (
-                str(r["ConditionalExecution"]) if r.get("ConditionalExecution") else "")
-        return predict(rows, variables or {})
-
     def missing_reference_files(self, smds: list) -> list:
         """回傳需要參考檔、但檔案在系統上找不到的測項。
 
@@ -381,7 +451,7 @@ class SqlCatalog:
 
     # ── 數值結果 ────────────────────────────────────
     def read_results(self, project_title=None, mo_title=None,
-                     latest_only=True, smd_row_ids=None) -> list:
+                     latest_only=True, smd_row_ids=None, project_id=None) -> list:
         """讀出量測的實際數值(含極限值)。
 
         回傳 [{smd, smd_row_id, dut, status, status_name, passed, created,
@@ -399,8 +469,13 @@ class SqlCatalog:
            要等有真正的量測結果才能核對 value/unit/limit 這幾欄。
         """
         conds = []
-        if project_title:
-            conds.append(f"p.Title = N'{str(project_title)}'".replace("''", "'"))
+        # 專案優先用 id:同一個庫裡有同名專案(標準範本 vs 實際專案),
+        # 用標題會把兩邊的結果混在一起。見 _load_tree 的說明。
+        if project_id is not None:
+            conds.append(f"p.idProject = {int(project_id)}")
+        elif project_title:
+            safe_p = str(project_title).replace("'", "''")
+            conds.append(f"p.Title = N'{safe_p}'")
         if mo_title:
             safe = str(mo_title).replace("'", "''")
             conds.append(f"mo.Title = N'{safe}'")
@@ -476,3 +551,32 @@ class SqlCatalog:
                 keep.append(x)
             results = keep
         return results
+
+    #: TStatusTypes.Name -> ACQUA 事件用的 EMEResult 碼。兩邊的數值**不一樣**
+    #: (SQL 的 NotOK 是 4,事件的 DoneNotOk 是 3),所以照名稱對,不照數值。
+    STATUS_TO_CODE = {"Status_Unknown": 0, "Status_Done": 1, "Status_OK": 2,
+                      "Status_NotOK": 3, "Status_NotOKNotRequired": 8}
+
+    def latest_result(self, smd_row_id, mo_title, project_id) -> dict:
+        """這個測項在這個 DUT 上**最新的一筆**結果:{result_id, code, status_name}。
+        一筆都沒有回 {"result_id": 0}。
+
+        用途:跑一筆之前記下 result_id,跑完沒收到結果事件時再查一次 ——
+        id 變大了就是 ACQUA 真的存了一筆新結果,用資料庫的判定;沒變就是真的沒有。
+        比對 id 而不是時間:CreationDate 由 ADO 帶回來時時區標錯,比時間會出事。
+        """
+        safe = str(mo_title or "").replace("'", "''")
+        rows = self.query(f"""
+            SELECT TOP 1 r.idResult, rst.Name AS StatusName
+            FROM {_SCHEMA}.Results r
+            JOIN {_SCHEMA}.MObjects mo ON mo.idMObject = r.rMObject
+            LEFT JOIN {_SCHEMA}.TStatusTypes rst ON rst.idStatusType = r.rStatus
+            WHERE r.rSMDItem = {int(smd_row_id)} AND mo.Title = N'{safe}'
+              AND mo.rProject = {int(project_id)}
+            ORDER BY r.idResult DESC
+        """)
+        if not rows:
+            return {"result_id": 0}
+        name = str(rows[0].get("StatusName") or "")
+        return {"result_id": int(rows[0]["idResult"]), "status_name": name,
+                "code": self.STATUS_TO_CODE.get(name, 0)}

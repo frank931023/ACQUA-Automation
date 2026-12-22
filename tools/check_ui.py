@@ -45,7 +45,13 @@ def check(name, ok, detail=""):
 
 
 def read(rel):
-    return io.open(os.path.join(ROOT, rel), encoding="utf-8").read()
+    """讀檔;模板裡的 {% include 'x.html' %} 就地展開 —— 共用元件的元素與
+    JS 是在宿主頁面裡生效的,要合在一起看才準。"""
+    txt = io.open(os.path.join(ROOT, rel), encoding="utf-8").read()
+    if rel.startswith("templates/"):
+        txt = re.sub(r"\{%\s*include\s+'([^']+)'\s*%\}",
+                     lambda m: read("templates/" + m.group(1)), txt)
+    return txt
 
 
 def scripts_of(html):
@@ -55,7 +61,7 @@ def scripts_of(html):
 
 PAGES = ["templates/index.html", "templates/plans.html",
          "templates/home.html",
-         "templates/_runmini.html"]
+         "templates/_runmini.html", "templates/_dutprops.html"]
 
 # 共用 partial 的元素給宿主頁面用,所以要合在一起看
 SHARED = read("templates/_runmini.html")
@@ -115,6 +121,8 @@ for page in PAGES:
         # 直接綁、或被委派監聽用 dataset / closest 處理到
         if re.search(r"['\"]#%s['\"]" % re.escape(b), js):
             continue
+        if re.search(r"\bel\(['\"]%s['\"]\)" % re.escape(b), js):
+            continue                         # _gate.html 用 el('id')
         dead.append(b)
     check("%s 的 %d 顆按鈕都有接" % (os.path.basename(page), len(btns)),
           not dead, "沒接:" + ", ".join(dead))
@@ -182,7 +190,9 @@ wk = read("acqua/worker.py")
 cmds = re.findall(r'^\s*"([a-z_]+)": lambda \*\*kw: self\.backend\.([a-z_]+)\(', wk, re.M)
 com, mock = read("acqua/backend_com.py"), read("acqua/backend_mock.py")
 base = read("acqua/backend_base.py")
-miss_com = [m for _, m in cmds if ("def %s(" % m) not in com]
+# 共用的實作放在 base(例如 apply_dut_props),兩個後端都繼承得到
+miss_com = [m for _, m in cmds if ("def %s(" % m) not in com
+            and ("def %s(" % m) not in base]
 miss_mock = [m for _, m in cmds if ("def %s(" % m) not in mock
              and ("def %s(" % m) not in base]
 check("%d 個命令在 COM backend 都有" % len(cmds), not miss_com,
@@ -235,7 +245,7 @@ pl_html = read("templates/plans.html")
 check("存成計畫先跳確認視窗", 'id="planov"' in idx_html and "btn-pv-save" in idx_html)
 check("確認視窗列出勾選的項目", 'id="pv-items"' in idx_html)
 check("存好後顯示成功並倒數關閉",
-      "Saved plan" in idx_html and "Closing in" in idx_html)
+      "Saved plan" in idx_html and "closing in" in idx_html)
 check("存好後清空輸入框與勾選",
       "$('#plan-title').value = '';" in idx_html and "selected.clear();" in idx_html)
 
@@ -319,7 +329,7 @@ check("測項分類看型別也看標題",
 check("兩個後端共用同一份分類(沒有各自複製)",
       "def _classifier" not in com
       and "def _classifier" not in read("acqua/backend_mock.py"))
-check("腳本測項會事先提醒", "script item(s) in this batch" in idx_html)
+check("腳本測項的標籤講得出原因(看原始碼判斷)", "esc(s.kind_reason" in idx_html)
 
 # 精靈變數:看它怎麼被使用,不看名字前綴
 check("精靈變數靠關係運算子篩選",
@@ -465,19 +475,14 @@ check("量測中不准改麥克風供電", _app.count("A test is running") >= 2)
 # 嚴重且不可逆的動作要二次確認。用兩段式而不是 confirm() ——
 # confirm() 會擋住整個分頁,而這些按鈕常出現在量測正在跑的時候。
 check("有共用的二次確認 helper", "window.armConfirm" in _uih)
-check("主頁兩顆停止都要確認",
-      _idx.count("armConfirm($('#r-stop')") == 1
-      and _idx.count("armConfirm($('#btn-cancel')") == 1)
 check("序列頁兩顆停止都要確認", _plans.count("armConfirm(") >= 2)
 check("刪除計畫要打完整名稱", "delName" in _plans or "完整打一次" in _plans)
 check("清除殘留要確認", "confirm(" in read("templates/_nav.html"))
 
 # 縮小 / 還原:量測照跑,而且要回得去
-check("主頁可縮小到右下角", "#r-hide" in _idx and "#mini" in _idx)
-check("主頁小視窗可展開回大框", "#mini-head" in _idx)
-check("Esc 與點背景等於縮小(註冊在最外層)",
-      _idx.count("$('#runov').addEventListener('click'") == 1
-      and "$('#r-hide').onclick();" in _idx)
+# 2026-12-22:執行只在序列頁。測試執行頁有序列在跑時,顯示共用的右下角進度,點了回序列頁
+check("測試執行頁用共用的進度小視窗", 'id="rmini"' in _idx and 'id="runov"' not in _idx)
+check("進度小視窗點了回序列頁", "location.href = '/acqua/plans'" in read("templates/_runmini.html"))
 check("跨頁進度視窗存在", os.path.exists(
     os.path.join(ROOT, "templates", "_runmini.html")))
 check("小視窗點一下回到原本的視窗", "__miniRestore" in read("templates/_runmini.html")
@@ -555,8 +560,12 @@ check("切換點存在 plan item 的 setup", "def set_switches" in _tp
       and 'it["setup"] = wanted[i]' in _tp)
 check("重新存檔不會弄丟切換點", "def carry_switches" in _tp
       and "carry_switches(" in app_py)
-check("只能放在資料夾邊界(前後端都擋)", "def switch_allowed" in _sc
-      and "switch_allowed(items, i)" in app_py and "switchOk(" in _pl)
+# 2026-12-21:使用者要求「針對某一個 SMD」放 —— 任何一筆前面都可以,兩頁都能放
+check("任何一筆前面都能放切換點(計畫編輯器與測試執行頁)",
+      "def switch_allowed" not in _sc and "switchOk(" not in _pl
+      and 'data-swadd="${i}"' in _pl and 'data-swadd="${s.row_id}"' in read("templates/index.html"))
+check("測試執行頁的切換點跟著這一批送出、也存進計畫",
+      "it.setup = target.get(id)" in read("templates/index.html"))
 check("對不上的切換點往下移", "def switches_for_run" in _sc
       and "switches_for_run(" in app_py)
 check("resolve 帶回原本的位置", '"src": src' in _com and "src=i" in _mock)
@@ -590,10 +599,9 @@ check("兩個後端的結束訊息都帶",
       "筆擺位未套用" in _com and "筆擺位未套用" in _mock)
 check("CSV 匯出帶這一欄", '"setup_not_applied"' in app_py)
 check("報告旁邊附警告清單", "_write_setup_warning_note" in app_py)
-check("執行畫面看得到", 'id="r-setupwarn"' in _idx and 'id="r-setupwarn"' in _pl)
-check("跑完的統計區看得到", 'id="s-setupwarn"' in _idx)
-check("紀錄明細獨立一區", "Setup not applied" in _idx)
-check("跑完的通知也帶", "without the required setup" in _idx)
+check("執行畫面看得到", 'id="r-setupwarn"' in _pl)
+check("紀錄明細獨立一區", "Setup not applied" in read("templates/_records.html"))
+check("跑完的通知也帶", "without the required setup" in _pl and "NOTIFY.done(" in _pl)
 # 序列裡每一步都會清掉 summary 與 setup_not_applied,不當下記起來,
 # 整個序列跑完就只剩最後一步的數字。
 check("序列會累加每一步的疑慮", "setupWarn" in _pl and "swAll" in _pl)

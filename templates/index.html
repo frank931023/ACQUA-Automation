@@ -26,7 +26,6 @@
   .smd:hover { background:#7f8faa14; }
   .smd input { width:16px; height:16px; accent-color:var(--brand); flex:none; }
   .smd .title { flex:1; }
-  .smd .rid { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
   .smd .res { font-size:11px; font-weight:700; padding:2px 7px; border-radius:4px; }
   .res.PASS { background:#3fb95022; color:var(--ok); }
   .res.FAIL { background:#f8514922; color:var(--fail); }
@@ -39,28 +38,9 @@
          white-space:pre-wrap; word-break:break-word; }
   .l-warn  { color:var(--warn); }
   .l-error { color:var(--fail); }
-  .stats { display:flex; gap:8px; margin-top:10px; cursor:pointer; }
-  .stats:hover .stat { border-color:#c9ced6; }
-  .stat { flex:1; text-align:center; padding:9px; border-radius:8px; border:1px solid var(--line); }
-  .stat b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
-  .stat.ok b   { color:var(--ok); }
-  .stat.fail b { color:var(--fail); }
   progress { width:100%; height:7px; margin-top:9px; }
   .hint { font-size:12px; color:var(--muted); margin-top:8px; }
   .empty { padding:22px; text-align:center; color:var(--muted); font-size:13px; }
-  /* ── 變數表單 ── */
-  .fs { border:1px solid var(--line); border-radius:9px; padding:10px 12px 12px;
-        margin-top:10px; }
-  .fs > legend { font-size:11px; font-weight:600; color:var(--muted); padding:0 6px;
-                 text-transform:uppercase; letter-spacing:.03em; }
-  .pred { margin-top:12px; padding:11px 13px; border-radius:9px;
-          border:1px solid var(--brand); background:#4f8ef714; }
-  .pred b { font-size:19px; font-variant-numeric:tabular-nums; color:var(--brand); }
-  .pred .sub2 { font-size:12px; color:var(--muted); margin-top:3px; }
-  .var { display:flex; gap:6px; align-items:center; margin-top:6px; }
-  .var input[type=text] { flex:1; }
-  .var .vname { flex:0 0 46%; font-family:Consolas,monospace; font-size:12px; }
-  .var .del { flex:none; padding:5px 9px; }
   code { background:#7f8faa22; padding:1px 5px; border-radius:4px; font-size:12px; }
 
   /* ── 開關 ── */
@@ -129,14 +109,6 @@
                     text-align:left; }
   #busy.err  .bx  { border-color:var(--fail); }
 
-  /* ── 報告另存 ── */
-  .rep-src { font-size:11px; color:var(--muted); word-break:break-all;
-             background:var(--sunk); border-radius:7px;
-             padding:8px 10px; margin:10px 0 4px; }
-  .rep-f { display:block; font-size:12px; color:var(--muted); margin-top:10px; }
-  .rep-f input { display:block; width:100%; margin-top:4px; font-size:13px;
-                 padding:7px 9px; box-sizing:border-box; }
-
   /* ── 存成計畫的確認清單 ── */
   .pv-items { max-height:220px; overflow-y:auto; margin-top:6px;
               border:1px solid var(--line); border-radius:8px;
@@ -145,49 +117,10 @@
   .pv-items small { color:var(--muted); }
   .pv-ok { color:var(--ok); font-weight:600; }
 
-  /* ── 這一批的名稱 ── */
+  /* ── 對話框裡的欄位(存成計畫、選擺位)── */
   .runname { display:block; margin:12px 0 4px; }
   .runname input { display:block; width:100%; box-sizing:border-box;
                    margin-top:5px; font-size:14px; padding:8px 10px; }
-  .rn-recent { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
-  .rn-recent button { font-size:11px; padding:3px 9px; max-width:100%;
-                      overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-
-  /* 擺位未套用的警告框 —— 刻意做得比統計數字搶眼,
-     因為它代表的是「數據可能是錯的」,不是單純的 FAIL。 */
-  .warnbox { margin-top:10px; padding:10px 12px; border-radius:9px;
-             border:1px solid #b7791f55; background:#b7791f12;
-             color:var(--warn); font-size:12px; line-height:1.5; }
-  .warnbox b { display:block; margin-bottom:3px; font-size:13px; }
-  .warnbox button { margin-top:7px; font-size:11px; padding:3px 10px; }
-  .sw-row { padding:6px 10px; margin-bottom:5px; font-size:12px;
-            border:1px solid #b7791f55; border-radius:8px; background:#b7791f10; }
-  .sw-row small { color:var(--muted); }
-
-  /* ── 執行紀錄:PASS / FAIL 兩大類,各自按狀態碼分組 ── */
-  .rc-sum { display:flex; gap:10px; margin:10px 0 6px; }
-  .rc-sum div { flex:1; text-align:center; border-radius:9px; padding:9px 6px;
-                border:1px solid var(--line); }
-  .rc-sum b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
-  .rc-sum .p b { color:var(--ok); }
-  .rc-sum .f b { color:var(--fail); }
-  .rc-sum small { font-size:11px; color:var(--muted); }
-  .rc-grp { margin-top:12px; }
-  .rc-grp > h4 { font-size:12px; margin:0 0 6px; }
-  .rc-row { display:flex; align-items:center; gap:9px; padding:7px 10px;
-            border:1px solid var(--line); border-radius:8px; margin-bottom:5px;
-            cursor:pointer; font-size:12px; }
-  .rc-row:hover { border-color:#c9ced6; }
-  .rc-row .code { font-family:ui-monospace,Menlo,monospace; font-size:11px;
-                  color:var(--muted); min-width:26px; }
-  .rc-row .nm { flex:1; }
-  .rc-row .n { font-variant-numeric:tabular-nums; font-weight:600; }
-  .rc-row .ours { font-size:10px; color:#c2410c; border:1px solid #c2410c55;
-                  border-radius:20px; padding:1px 7px; }
-  .rc-items { margin:0 0 8px 12px; padding:8px 10px; border-left:2px solid var(--line);
-              max-height:240px; overflow-y:auto; }
-  .rc-items div { font-size:11px; padding:2px 0; color:var(--fg); }
-  .rc-items small { color:var(--muted); }
 
   .ov { position:fixed; inset:0; background:#000a; backdrop-filter:blur(3px);
         display:none; align-items:center; justify-content:center; z-index:120; }
@@ -204,11 +137,6 @@
           margin:12px 0 6px; }
   .pbar i { display:block; height:100%; background:var(--brand); border-radius:5px;
             transition:width .3s ease; }
-  .rbx .cur { margin-top:12px; padding:11px 13px; border-radius:9px;
-              background:var(--bg); border:1px solid var(--line); }
-  .rbx .cur .path { font-size:11px; color:var(--muted); margin-bottom:3px;
-                    word-break:break-word; }
-  .rbx .cur .name { font-size:14px; font-weight:600; word-break:break-word; }
   .rbx .cnt { display:flex; gap:8px; margin-top:12px; }
   .rbx .cnt div { flex:1; text-align:center; padding:8px; border-radius:8px;
                   border:1px solid var(--line); font-size:12px; color:var(--muted); }
@@ -221,35 +149,11 @@
   .rlog { margin-top:12px; max-height:96px; overflow:hidden; font:11px/1.5 Consolas,monospace;
           color:var(--muted); border-top:1px solid var(--line); padding-top:9px;
           white-space:pre-wrap; word-break:break-word; }
-  #runov.stopping .pbar i { background:var(--warn); }
 
   /* ── 測試計畫 ── */
   .planbox { border:1px solid var(--line); border-radius:10px; padding:12px 14px;
              margin-bottom:12px; background:var(--bg); }
   .planbox .row { margin-bottom:8px; }
-
-  /* ── 精靈:次要動作降級成小連結 ── */
-  .wzlinks { display:flex; gap:14px; align-items:center; }
-  .wzlinks a { font-size:11px; color:var(--muted); text-decoration:none;
-               border-bottom:1px dashed transparent; }
-  .wzlinks a:hover { color:var(--brand); border-bottom-color:var(--brand); }
-
-  /* ── 精靈:目前只顯示某一個精靈的變數 ── */
-  .wzscope { display:flex; align-items:center; gap:10px; margin:10px 0 2px;
-             padding:8px 11px; border-radius:8px; font-size:12px;
-             background:#4f8ef714; border:1px solid #4f8ef744; }
-  .wzscope span { flex:1; }
-  .wzscope button { font-size:11px; padding:3px 10px; }
-
-  /* ── 精靈:動態生成的選項 ── */
-  .wzg { margin-bottom:14px; }
-  .wzg > h4 { font-size:11px; text-transform:uppercase; letter-spacing:.04em;
-              color:var(--muted); margin:0 0 7px; font-weight:600; }
-  .wzi { display:flex; align-items:center; gap:8px; padding:5px 0; flex-wrap:wrap; }
-  .wzi .nm { font-size:12px; }
-  .wzi .cnt { font-size:10px; color:var(--muted); }
-  .wzi .opts2 { display:flex; gap:6px; flex-wrap:wrap; }
-  .wzi .opts2 label { font-size:12px; display:flex; align-items:center; gap:4px; }
 
   /* ── 條件篩掉的測項:留著但變淺 ── */
   .smd.dimmed { opacity:.38; }
@@ -270,63 +174,24 @@
           background:#f0883e22; color:var(--warn); border:1px solid #f0883e55;
           margin-left:6px; vertical-align:middle; white-space:nowrap; }
   .smd.manual { opacity:.72; }
-
-  /* ── 「ACQUA 在等你」面板 ── */
-  .blockbox { margin-top:12px; padding:12px 14px; border-radius:9px;
-              border:1px solid var(--warn); background:#f0883e14; }
-  .blockbox .bt { font-size:12px; font-weight:600; color:var(--warn); margin-bottom:6px; }
-  .blockbox .bw { font-size:13px; font-weight:600; word-break:break-word; }
-  .blockbox .bm { font-size:11px; color:var(--muted); margin-top:4px;
-                  white-space:pre-wrap; max-height:80px; overflow-y:auto; }
-  .blockbox .bbtns { display:flex; gap:7px; flex-wrap:wrap; margin-top:10px; }
-  .blockbox .bbtns button { font-size:12px; }
-
-  /* ── 變數驅動 modal:比一般對話框寬,內容可捲動 ── */
-  .rbx.vbx { width:min(780px,96vw); max-height:88vh;
-             display:flex; flex-direction:column; }
-  .rbx.vbx > .meta { margin-bottom:4px; line-height:1.6; }
-  .rbx.vbx #var-panel { flex:1; overflow-y:auto; margin:10px -6px 0; padding:2px 6px 4px; }
-  .rbx.vbx .acts2 { flex:none; border-top:1px solid var(--line); padding-top:14px; }
-  .rbx.vbx .acts2 #btn-var-done { flex:0 0 auto; padding-left:22px; padding-right:22px; }
-
-  /* ── 縮小到右下角的小視窗 ── */
-  #mini { position:fixed; right:18px; bottom:18px; z-index:110; display:none;
-          width:290px; background:var(--panel); border:1px solid var(--brand);
-          border-radius:12px; box-shadow:0 10px 34px #0006; overflow:hidden; }
-  #mini.on { display:block; }
-  #mini .mh { display:flex; align-items:center; gap:8px; padding:10px 12px 8px;
-              cursor:pointer; }
-  #mini .mh .spin { width:13px; height:13px; }
-  #mini .mh b { font-size:13px; flex:1; }
-  #mini .mh .x { font-size:11px; color:var(--muted); flex:none; }
-  #mini .mbody { padding:0 12px 12px; }
-  #mini .mcount { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
-  #mini .mcount small { font-size:12px; font-weight:400; color:var(--muted); }
-  #mini .mname { font-size:11px; color:var(--muted); margin-top:4px;
-                 white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  #mini .pbar { margin:8px 0 6px; height:6px; }
-  #mini .mstats { display:flex; gap:10px; font-size:11px; color:var(--muted); }
-  #mini .mstats b { font-variant-numeric:tabular-nums; }
-  #mini .mstats .p b { color:var(--ok); }
-  #mini .mstats .f b { color:var(--fail); }
-  #mini.stopping { border-color:var(--warn); }
-  #mini.stopping .pbar i { background:var(--warn); }
-  /* 送出中 / 啟動中:進度條改成不定量的來回跑 */
-  #runov.pending .pbar i { width:34% !important; animation:sl 1.3s ease-in-out infinite; }
-  #runov.pending .big, #runov.pending .cnt, #runov.pending .cur { display:none; }
-  #runov.pending #r-stop { display:none; }
-  /* 準備中一樣要能縮小 —— 送出後如果卡住,不該把使用者關在這個畫面裡 */
-  /* 失敗 */
-  #runov.failed .spin, #runov.failed .pbar,
-  #runov.failed .big, #runov.failed .cnt, #runov.failed .cur,
-  #runov.failed #r-stop, #runov.failed #r-hide { display:none; }
-  #runov.failed .rbx { border-color:var(--fail); }
-  #runov.failed h3 { color:var(--fail); }
-  #r-fail-msg { display:none; white-space:pre-line; margin-top:10px; font-size:14px;
-                line-height:1.6; }
-  #runov.failed #r-fail-msg { display:block; }
-  #r-close { display:none; }
-  #runov.failed #r-close { display:block; }
+  /* ACQUA 自己的 SMD 編號(SMDs.Number)放最前面 —— 跟 ACQUA 對照、找測項都靠它 */
+  .smd .no { flex:none; min-width:34px; text-align:right; font-size:11px; color:var(--muted);
+             font-variant-numeric:tabular-nums; font-family:Consolas,monospace; }
+  /* 每一筆都能放擺位切換點;沒放的時候按鈕淡淡的,游標經過才明顯 */
+  .smd .swb { flex:none; font-size:11px; padding:1px 7px; border-radius:7px; cursor:pointer;
+              border:1px solid var(--line); background:var(--panel); color:var(--muted);
+              opacity:.35; transition:opacity .12s; }
+  .smd:hover .swb, .smd .swb:focus { opacity:1; }
+  .smd .swb:hover { color:var(--brand); border-color:var(--brand); }
+  /* 切換點就標在那一筆上:「↓ 擺位名」= 從這筆開始、往下都用這個擺位。
+     它管到的範圍(到下一個切換點為止)左邊一條色帶 */
+  .smd .swchip { flex:none; display:inline-flex; align-items:center; gap:4px; font-size:11px;
+                 padding:1px 4px 1px 8px; border-radius:7px; background:var(--brand-soft);
+                 color:var(--brand); border:1px solid var(--brand); cursor:pointer; white-space:nowrap; }
+  .smd .swchip b { font-weight:600; }
+  .smd .swchip .x { border:none; background:none; color:inherit; padding:0 3px; font-size:11px; cursor:pointer; }
+  .smd .swchip.moved { color:var(--warn); border-color:var(--warn); background:#b7791f12; }
+  .smd.swon { box-shadow:inset 3px 0 0 var(--brand); }
 </style>
 </head>
 <body>
@@ -345,71 +210,6 @@
   </div>
 </div>
 
-<!-- 執行中:鎖住整個畫面 -->
-<div id="runov" class="ov">
-  <div class="rbx">
-    <h3><span class="spin"></span><span id="r-title">Running</span></h3>
-    <div class="meta" id="r-meta"></div>
-
-    <div class="big"><span id="r-idx">0</span><small> / <span id="r-total">0</span></small></div>
-    <div class="pbar"><i id="r-bar" style="width:0%"></i></div>
-    <div class="meta" id="r-eta"></div>
-
-    <div class="cur">
-      <div class="path" id="r-path"></div>
-      <div class="name" id="r-name">Preparing…</div>
-    </div>
-
-    <!-- ACQUA 開了對話框在等人 —— 這是量測停住的唯一原因 -->
-    <div class="blockbox" id="r-block" style="display:none">
-      <div class="bt">ACQUA is waiting for you</div>
-      <div class="bw" id="rb-title"></div>
-      <div class="bm" id="rb-msg"></div>
-      <div class="bbtns" id="rb-btns"></div>
-    </div>
-
-    <div class="cnt">
-      <div class="p"><b id="r-pass">0</b>PASS</div>
-      <div class="f"><b id="r-fail">0</b>FAIL</div>
-      <div><b id="r-left">0</b>Left</div>
-    </div>
-
-    <!-- 擺位未套用 —— 執行畫面就要看得到,不用等到跑完(計畫書防線 ⑤) -->
-    <div id="r-setupwarn" class="warnbox" style="display:none">
-      <b>⚠️ <span id="r-sw-n">0</span> items did not get their required setup</b>
-      <div id="r-sw-last"></div>
-    </div>
-
-    <div id="r-fail-msg"></div>
-    <div class="rlog" id="r-log"></div>
-
-    <div class="acts2">
-      <button class="danger" id="r-stop">Stop</button>
-      <button id="r-hide">Minimise</button>
-      <button id="r-close">Close</button>
-    </div>
-  </div>
-</div>
-
-<!-- 縮小後的右下角小視窗 -->
-<div id="mini">
-  <div class="mh" id="mini-head" title="Click to expand">
-    <span class="spin"></span>
-    <b id="m-title">Running</b>
-    <span class="x">Expand</span>
-  </div>
-  <div class="mbody">
-    <div class="mcount"><span id="m-idx">0</span><small> / <span id="m-total">0</span></small></div>
-    <div class="pbar"><i id="m-bar" style="width:0%"></i></div>
-    <div class="mstats">
-      <span class="p">PASS <b id="m-pass">0</b></span>
-      <span class="f">FAIL <b id="m-fail">0</b></span>
-      <span id="m-eta"></span>
-    </div>
-    <div class="mname" id="m-name"></div>
-  </div>
-</div>
-
 <!-- 續跑:載入時偵測到上次沒跑完 -->
 <div id="resumeov" class="ov">
   <div class="rbx">
@@ -424,7 +224,7 @@
     </div>
     <div class="rlog" id="rs-detail"></div>
     <div class="acts2">
-      <button class="primary" id="rs-go">Run the rest</button>
+      <button class="primary" id="rs-go">Tick the rest</button>
       <button id="rs-drop">Discard</button>
     </div>
   </div>
@@ -446,6 +246,7 @@
       <input type="text" id="pv-desc" spellcheck="false"
              placeholder="Under what conditions this batch was picked">
     </label>
+    <div class="meta" id="pv-dut" style="margin-top:10px"></div>
     <div class="meta" style="margin-top:12px">
       Items in this batch (<b id="pv-n">0</b>)</div>
     <div id="pv-items" class="pv-items"></div>
@@ -457,105 +258,22 @@
   </div>
 </div>
 
-<!-- ── ① 開跑前:為這一批命名 ── -->
-<div id="nameov" class="ov">
+<!-- 擺位切換點:在任何一筆前面「從這裡開始換到擺位 Y」(MCC 的擺位清單) -->
+<div id="swov" class="ov">
   <div class="rbx">
-    <h3>Name this run</h3>
-    <div class="meta">Written to each result's Description · one name for the whole batch</div>
-    <label class="runname">Name
-      <input type="text" id="run-name" spellcheck="false"
-             placeholder="e.g. Kong_PVT#05Y2_FW923.149_vol100%_USB_direct_ETSI">
-    </label>
-    <div class="meta" id="rn-info"></div>
-    <div class="rn-recent" id="rn-recent"></div>
-    <!-- 擺位切換點只在序列頁(Plan 詳細頁)設定;這裡單批執行不換擺位 -->
+    <h3>Change the setup before this item</h3>
+    <div class="meta" id="sw-item"></div>
+    <label class="runname">Setup <select id="sw-pick"></select></label>
+    <div class="meta" id="sw-note"></div>
     <div class="acts2">
-      <button class="primary" id="btn-name-go">Run</button>
-      <button id="btn-name-cancel">Cancel</button>
-    </div>
-  </div>
-</div>
-
-<!-- ── ② 執行紀錄:PASS / FAIL 各自按狀態碼分組 ── -->
-<div id="recov" class="ov">
-  <div class="rbx" style="max-width:680px">
-    <h3>Run history</h3>
-    <div class="meta" id="rc-head"></div>
-    <div class="rc-sum">
-      <div class="p"><b id="rc-p">0</b><small>Pass</small></div>
-      <div class="f"><b id="rc-f">0</b><small>Fail</small></div>
-      <div><b id="rc-t">0</b><small>Total</small></div>
-    </div>
-    <div id="rc-body" style="max-height:52vh;overflow-y:auto"></div>
-    <div class="acts2">
-      <button class="primary" id="btn-rec-close">Close</button>
-      <span style="flex:1"></span>
-      <button id="btn-rec-csv">Download CSV</button>
-    </div>
-  </div>
-</div>
-
-<!-- ── 報告產生完成 → 決定存到哪裡 ── -->
-<div id="repov" class="ov">
-  <div class="rbx">
-    <h3>Report generated</h3>
-    <div class="meta">Set a name and folder, then save it where you want</div>
-    <div class="rep-src" id="rep-src"></div>
-    <label class="rep-f">File name
-      <input type="text" id="rep-name" spellcheck="false">
-    </label>
-    <label class="rep-f">Folder
-      <input type="text" id="rep-dir" spellcheck="false"
-             placeholder="e.g. D:/reports/2026">
-    </label>
-    <div class="meta" id="rep-msg"></div>
-    <div class="acts2">
-      <button class="primary" id="btn-rep-save">Save</button>
-      <button id="btn-rep-later">Later</button>
-      <span style="flex:1"></span>
-      <button id="btn-rep-open" style="display:none">Open folder</button>
+      <button class="primary" id="sw-ok">Set</button>
+      <button id="sw-cancel">Cancel</button>
     </div>
   </div>
 </div>
 
 <!-- ── 變數驅動設定(取代原本內嵌的一長串表單)── -->
-<div id="varov" class="ov">
-  <div class="rbx vbx">
-    <h3 id="wz-h">DUT properties</h3>
-    <div class="meta">Set the properties, then Apply to tick the items that should run</div>
-    <div class="wzscope" id="wz-scope" style="display:none">
-      <span id="wz-scope-txt"></span>
-      <button id="btn-wz-all">Show all variables</button>
-    </div>
-
-    <div id="var-panel">
-      <div id="wz-body" class="grow"><div class="empty">Not loaded — open a project first</div></div>
-
-      <fieldset class="fs"><legend>Custom variables</legend>
-        <div id="vars"></div>
-        <div class="row"><button id="btn-var-add">+ Add row</button></div>
-      </fieldset>
-
-      <p class="hint">The preview is computed here from <code>ConditionalExecution</code>. Items whose conditions compare numbers are listed separately as low-confidence.</p>
-
-      <div class="pred" id="pred" style="display:none">
-        <div><b id="pred-n">—</b> <span id="pred-total"></span></div>
-        <div class="sub2" id="pred-sub"></div>
-      </div>
-    </div>
-
-    <div class="acts2">
-      <button class="primary" id="btn-wz-apply">Apply — tick the items to run</button>
-      <button id="btn-var-done">Cancel</button>
-      <span style="flex:1"></span>
-      <span class="wzlinks">
-        <a href="#" id="btn-var-push">Write to ACQUA</a>
-        <a href="#" id="btn-var-read">Read current</a>
-        <a href="#" id="btn-wz-reload">Reload</a>
-      </span>
-    </div>
-  </div>
-</div>
+{% include '_dutprops.html' %}
 
 <script>window.__navPage = 'run';</script>
 <div class="shell">
@@ -601,8 +319,17 @@
       <h2>4 · Test items</h2>
       <label class="sw"><input type="checkbox" id="sw-tree"><i></i>Tree view</label>
     </div>
-    <p class="hint" id="sel-hint">Items tagged <span class="mtag">manual</span> open a window and wait;
-      <span class="stag">script</span> items might.</p>
+    <p class="hint" id="sel-hint">The number in front is ACQUA's SMD number.
+      <span class="mtag">wizard</span> = answer it once in <b>DUT properties</b> and leave it
+      unticked · <span class="mtag">opens a window</span> = needs a person, stays unticked ·
+      <span class="stag">script</span> = runs on its own (its source was checked) ·
+      <b>⇄</b> on any item = change the setup before it.</p>
+    <!-- DUT 屬性 = 精靈的答案。開跑前寫進 ACQUA,精靈測項本身就不用跑 -->
+    <div class="dutbar" id="dut-bar" style="display:none">
+      <span class="lbl">DUT properties</span>
+      <span class="val" id="dut-sum">…</span>
+      <button id="btn-dut">Set…</button>
+    </div>
     <div class="row">
       <input type="text" id="search" placeholder="Filter by keyword" style="flex:1">
       <button id="btn-list">Load items</button>
@@ -610,9 +337,6 @@
     <div class="row">
       <button id="btn-expand">Expand</button>
       <button id="btn-collapse">Collapse</button>
-      <button id="btn-all">All</button>
-      <button id="btn-none">None</button>
-      <button id="btn-failed">Failed only</button>
       <span style="flex:1"></span>
       <span class="hint" id="sel-count">0 selected</span>
     </div>
@@ -626,36 +350,11 @@
         <button id="btn-plan-save">Save as plan</button>
       </div>
       <input type="text" id="plan-desc" placeholder="Description (optional)">
-      <p class="hint">Chain plans together on the <a href="/acqua/plans">Sequence</a> page.</p>
+      <p class="hint">Runs happen on the <a href="/acqua/plans">Sequence</a> page —
+        save this selection (with its DUT properties and setup switches) as a plan,
+        then add it there.</p>
     </div>
 
-    <div class="row">
-      <button class="primary" id="btn-run">▶ Run</button>
-      <button id="btn-pause" disabled>Pause</button>
-      <button class="danger" id="btn-cancel" disabled>Stop</button>
-      <button id="btn-report">Word report</button>
-      <button id="btn-csv">CSV</button>
-    </div>
-    <progress id="prog" value="0" max="100" style="display:none"></progress>
-
-    <!-- 這三塊本來只是數字。使用者會盯著它們找明細,所以直接讓它們能點,
-         再補一顆明顯的按鈕 —— 標頭那顆太容易被忽略。 -->
-    <div class="stats" id="stats" title="Click for the breakdown by status code">
-      <div class="stat"><b id="s-total">0</b>Total</div>
-      <div class="stat ok"><b id="s-pass">0</b>Pass</div>
-      <div class="stat fail"><b id="s-fail">0</b>Fail</div>
-    </div>
-    <!-- 擺位未套用 —— 跑完只看這一區也要看得出哪幾筆有疑慮(計畫書防線 ⑤)。
-         平常整塊隱藏,有疑慮才出現。 -->
-    <div id="s-setupwarn" class="warnbox" style="display:none">
-      <b>⚠️ <span id="s-sw-n">0</span> items did not get their required setup</b>
-      <div>These were measured at whatever position the rig was already in —
-           the data may be wrong.</div>
-      <button id="btn-sw-which">Show which ones</button>
-    </div>
-    <div class="row" style="margin-top:8px">
-      <button id="btn-records" style="flex:1">History &amp; status breakdown</button>
-    </div>
   </section>
 
   <!-- ── 右:日誌 ─────────────────────────────── -->
@@ -670,11 +369,80 @@
 </div>
 
 <script>
-window.__hasRunMini = true;   // 這一頁自己有 #mini,不要再疊共用的那個
 const $ = s => document.querySelector(s);
 let S = {}, selected = new Set(), resultMap = {}, ctxKey = null;
 // 條件篩掉的測項 —— 留在清單上但變淺灰,讓人看得到「為什麼這批只有這些」
 let dimmed = new Set();
+// 擺位切換點:row_id → {id, name}。「從這一筆開始換到擺位 Y」。
+// 掛在沒勾的那一筆上時,往下移到下一筆有勾的(跟後端 /api/run 的規則一樣)。
+const swAt = new Map();
+let setupList = null, swFor = null;
+
+/** 勾選的測項,照 ACQUA 樹的順序(不是點選的順序)。 */
+function pickedInOrder() {
+  return (S.smds || []).filter(s => selected.has(s.row_id));
+}
+
+/** 切換點實際落在哪一筆:[[row_id, {id, name}], …]。 */
+function switchTargets() {
+  const out = [];
+  let pending = null;
+  for (const s of (S.smds || [])) {
+    if (swAt.has(s.row_id)) pending = swAt.get(s.row_id);
+    if (pending && selected.has(s.row_id)) { out.push([s.row_id, pending]); pending = null; }
+  }
+  return out;
+}
+
+/** 這一筆上的切換點標籤;沒有切換點時是淡淡的「⇄」按鈕。 */
+function swCell(s) {
+  const sw = swAt.get(s.row_id);
+  if (!sw) return `<button class="swb" data-swadd="${s.row_id}"
+      title="Change the setup from this item on">⇄</button>`;
+  const moved = !selected.has(s.row_id);
+  const tip = moved ? 'This item is not ticked — the setup changes at the next ticked item'
+                    : 'From this item on, everything below runs with this setup (click to change)';
+  return `<span class="swchip${moved ? ' moved' : ''}" data-swadd="${s.row_id}" title="${tip}">
+      ↓ <b>${esc(sw.name)}</b><button class="x" data-swrm="${s.row_id}" title="Remove">✕</button></span>`;
+}
+
+/** 每一筆落在哪個切換點管的範圍裡(樹的順序,到下一個切換點為止)。 */
+function swCover() {
+  const out = new Set();
+  let on = false;
+  for (const s of (S.smds || [])) { if (swAt.has(s.row_id)) on = true; if (on) out.add(s.row_id); }
+  return out;
+}
+
+async function pickSetup(rid) {
+  const smd = (S.smds || []).find(x => x.row_id === rid) || {};
+  swFor = rid;
+  $('#sw-item').textContent = `${smd.number ?? ''} · ${smd.title || ''}`;
+  $('#sw-pick').innerHTML = '<option value="">Loading…</option>';
+  $('#sw-note').textContent = '';
+  $('#swov').classList.add('on');
+  if (!setupList) {
+    try {
+      const r = await (await fetch('/acqua/api/setups')).json();
+      setupList = r.ok ? (r.setups || []) : [];
+      if (!r.ok) $('#sw-note').textContent = r.error || 'Could not load the setups';
+    } catch (e) { setupList = []; $('#sw-note').textContent = 'Could not load the setups'; }
+  }
+  $('#sw-pick').innerHTML = '<option value="">Choose a setup…</option>' + setupList.map(x =>
+    `<option value="${esc(x.id)}">${esc(x.name)}${x.group ? ' — ' + esc(x.group) : ''}`
+    + `${(x.problems || []).length ? ' ⚠ ' + esc(x.problems.join('; ')) : ''}</option>`).join('');
+  if (S.crane_kind === 'mock') $('#sw-note').textContent =
+    'No MCC configured — the setups are simulated, nothing moves.';
+}
+$('#sw-cancel').onclick = () => $('#swov').classList.remove('on');
+$('#sw-ok').onclick = () => {
+  const id = $('#sw-pick').value;
+  if (!id || swFor == null) return;
+  const x = (setupList || []).find(v => v.id === id);
+  swAt.set(swFor, {id, name: x ? x.name : id});
+  $('#swov').classList.remove('on');
+  renderSmds();
+};
 
 // 每個操作的顯示名稱與「正常大概要多久」—— 超過就轉黃警告
 const OPS = {
@@ -799,7 +567,7 @@ function render(s) {
   if (s.ctx && ctxKey !== null && s.ctx !== ctxKey) {
     selected.clear();
     resultMap = {};
-    wizGroups = []; wizScope = null; wizLoaded = false;
+    resetDut();
     addLog('Project or database changed — selection and caches cleared', 'warn');
   }
   if (s.ctx) ctxKey = s.ctx;
@@ -821,46 +589,10 @@ function render(s) {
   resultMap = {};
   for (const r of s.results) resultMap[r.row_id] = r.passed ? 'PASS' : 'FAIL';
 
-  $('#s-total').textContent = s.summary.total;
-  $('#s-pass').textContent  = s.summary.passed;
-  $('#s-fail').textContent  = s.summary.failed;
-
-  // 擺位未套用(計畫書防線 ⑤)。用 setup_not_applied 的長度而不是
-  // summary.setup_warn —— 前者連「還沒產生結果的那幾筆」也算進去。
-  const sw = (s.setup_not_applied || []).length;
-  $('#s-setupwarn').style.display = sw ? 'block' : 'none';
-  $('#s-sw-n').textContent = sw;
-
-  renderBlocking(s.blocking_window);
-
-  // 分頁標題顯示進度;跑完叫一聲
-  if (s.running && s.current) NOTIFY.progress(s.current.index, s.current.total);
-  if (_wasRunning && !s.running) {
-    const sm = s.summary || {};
-    // 通知裡就要帶上擺位疑慮 —— 無人值守的人回來先看到的是這則通知
-    NOTIFY.done('Run finished',
-      `${sm.passed || 0} pass / ${sm.failed || 0} fail`
-      + (sw ? ` — ⚠️ ${sw} without the required setup` : ''));
-    NOTIFY.progress(0, 0);
-  }
-  _wasRunning = !!s.running;
-  // 暫停/繼續是同一顆按鈕 —— 暫停的實作是停掉視窗監看器,可以再開回來
-  paused = !!s.paused;
-  $('#btn-pause').textContent = paused ? 'Resume' : 'Pause';
-  $('#btn-pause').disabled  = !s.running;
-  $('#btn-cancel').disabled = !s.running;
-  $('#btn-run').disabled    = s.running;
-  $('#btn-cancel').disabled = !s.running;
-
-  const p = $('#prog');
-  if (s.running && s.progress && s.progress.total) {
-    p.style.display = 'block'; p.max = s.progress.total; p.value = s.progress.value;
-  } else if (s.running) {
-    p.style.display = 'block'; p.removeAttribute('value');
-  } else { p.style.display = 'none'; }
-
   renderSmds();
-  renderRunOverlay(s);
+  paintDutBar();
+  // 測項一載入就去讀這個專案的精靈變數 —— 才講得出「需不需要填」
+  if (wizGroups === null && !wizErr && (s.smds || []).length && !s.running) loadWizard();
 }
 
 function syncProjects() {
@@ -875,16 +607,19 @@ function smdRow(s, indent) {
   const res = resultMap[s.row_id];
   const active = S.current && S.current.title === s.title && S.running;
   const dim = dimmed.has(s.row_id) ? ' dimmed' : '';
-  return `<label class="smd${active ? ' active' : ''}${s.manual ? ' manual' : ''}${dim}" style="padding-left:${indent}px">
+  const wiz = s.kind === 'manual' && (wizScopes[s.title] || []).length;
+  const tag = wiz ? `<span class="mtag" title="${esc(s.kind_reason || '')}">wizard</span>`
+    : s.kind === 'manual' ? `<span class="mtag" title="${esc(s.kind_reason || '')}">opens a window</span>`
+    : s.kind === 'script' ? `<span class="stag" title="${esc(s.kind_reason || 'script')}">script</span>` : '';
+  const sw = swCov.has(s.row_id) ? ' swon' : '';
+  return `<label class="smd${active ? ' active' : ''}${s.manual ? ' manual' : ''}${dim}${sw}" style="padding-left:${indent}px">
       <input type="checkbox" data-id="${s.row_id}" ${selected.has(s.row_id) ? 'checked' : ''}>
-      <span class="title">${esc(s.title)}${
-        s.kind === 'manual' ? '<span class="mtag">manual</span>'
-        : (s.kind === 'script' ? '<span class="stag" title="Script item — may open a window">script</span>' : '')
-      }</span>
+      <span class="no" title="SMD number (same as ACQUA's SMD number column)">${s.number ?? ''}</span>
+      <span class="title">${esc(s.title)}${tag}</span>
       ${res ? `<span class="res ${res}">${res}</span>` : ''}
-      ${s.manual ? `<button class="dots" data-wiz="${s.row_id}"
+      ${wiz ? `<button class="dots" data-wiz="${s.row_id}"
           title="Set the DUT properties this wizard asks for">...</button>` : ''}
-      <span class="rid">#${s.row_id}</span>
+      ${swCell(s)}
     </label>`;
 }
 
@@ -910,9 +645,11 @@ function allGroupPaths() {
   return set;
 }
 
+let swCov = new Set();
 function renderSmds() {
   const box = $('#smds');
   const list = S.smds || [];
+  swCov = swCover();
   if (!list.length) { box.innerHTML = '<div class="empty">No items loaded</div>'; updCount(); return; }
 
   if (!$('#sw-tree').checked) {
@@ -946,6 +683,7 @@ function renderSmds() {
   box.querySelectorAll('input[data-id]').forEach(cb => cb.onchange = () => {
     const id = +cb.dataset.id;
     cb.checked ? selected.add(id) : selected.delete(id);
+    if (swAt.has(id)) { renderSmds(); return; }   // 切換點的「沒勾 → 往下移」提示要跟著變
     syncGroupBoxes(); updCount();
   });
   box.querySelectorAll('input[data-prefix]').forEach(cb => cb.onchange = () => {
@@ -1070,6 +808,14 @@ $('#btn-list').onclick = async () => {
 };
 // 每列的「⋯」→ 開精靈。點它不要順便把那一列勾起來。
 $('#smds').addEventListener('click', (e) => {
+  const sw = e.target.closest('[data-swadd],[data-swrm]');
+  if (sw) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (sw.dataset.swrm !== undefined) { swAt.delete(Number(sw.dataset.swrm)); renderSmds(); }
+    else pickSetup(Number(sw.dataset.swadd));
+    return;
+  }
   const b = e.target.closest('.dots');
   if (!b) return;
   e.preventDefault();
@@ -1077,209 +823,109 @@ $('#smds').addEventListener('click', (e) => {
   // 點哪一列的「⋯」,就只顯示那個精靈管的變數
   const id = Number(b.dataset.wiz);
   const smd = (S.smds || []).find(x => x.row_id === id);
-  openVarOv(smd ? smd.title : null);
+  openDut(smd ? smd.title : null);
 }, true);
 
-$('#btn-all').onclick    = () => { (S.smds||[]).forEach(s => selected.add(s.row_id)); renderSmds(); };
-$('#btn-none').onclick   = () => { selected.clear(); renderSmds(); };
-$('#btn-failed').onclick = () => {
-  selected.clear();
-  (S.results||[]).filter(r => !r.passed).forEach(r => selected.add(r.row_id));
-  renderSmds();
-};
-// ── 執行模式與變數 ────────────────────────────
+// ── DUT 屬性(精靈的答案)────────────────────────
+// 編輯器是共用元件(_dutprops.html)。這裡只管三件事:這個專案的精靈有哪些
+// 變數、目前填了什麼、Apply 之後勾哪些測項。開跑時 /api/run 會先把答案
+// 寫進 ACQUA 並讀回比對,精靈測項本身就不必跑。
+// 答案繫在專案上 —— 換專案就清掉(別的專案的變數可能完全不同)。
+let dutProps = {};            // {變數名: 值},沒填的不在裡面
+let wizGroups = null;         // null = 還沒讀;[] = 這個專案沒有條件執行
+let wizScopes = {}, wizLoading = false, wizErr = false;
 
-
-// ── 精靈:選項從 /api/wizard-options 來,不寫死在這裡 ──────
-// 原本這裡有一組寫死的變數名稱與連動灰化規則,但那是綁在「這一套測項庫」上的。
-// 現在改成掃 ConditionalExecution 反推,換一套標準畫面自己跟著變。
-let wizGroups = [], wizScopes = {}, wizScope = null, wizLoaded = false;
-
-/** 只顯示某一個精靈管的變數。scope = 該精靈的測項標題,null = 全部 */
-function renderWizard() {
-  const box = $('#wz-body');
-  if (!wizGroups.length) {
-    $('#wz-scope').style.display = 'none';
-    $('#wz-h').textContent = 'DUT properties';
-    box.innerHTML = wizLoaded
-      ? '<div class="empty">This project has no conditional execution.<br>'
-        + '<b>' + esc(S.open_project || '') + '</b> does not pick items by variables — '
-        + 'just tick the items you want.</div>'
-      : '<div class="empty">Not loaded — open a project, then press Reload</div>';
-    return;
-  }
-
-  const prefixes = wizScope ? (wizScopes[wizScope] || null) : null;
-  const keep = it => !prefixes || prefixes.some(p => it.name.startsWith(p));
-  const groups = wizGroups
-    .map(g => ({title: g.title, items: g.items.filter(keep)}))
-    .filter(g => g.items.length);
-
-  // 標題與提示列
-  $('#wz-h').textContent = wizScope || 'DUT properties';
-  const bar = $('#wz-scope');
-  if (wizScope) {
-    const n = groups.reduce((a, g) => a + g.items.length, 0);
-    const all = wizGroups.reduce((a, g) => a + g.items.length, 0);
-    bar.style.display = '';
-    $('#wz-scope-txt').innerHTML =
-      `Showing the ${n} variable(s) for <b>${esc(wizScope)}</b> (of ${all}).`
-      + `<br><small>Mapped by naming convention — press the button if something is missing.</small>`;
-  } else {
-    bar.style.display = 'none';
-  }
-
-  if (!groups.length) {
-    box.innerHTML = '<div class="empty">No variables map to this wizard — '
-                  + 'try Show all variables</div>';
-    return;
-  }
-  box.innerHTML = groups.map(g => `
-    <div class="wzg">
-      <h4>${esc(g.title)}</h4>
-      ${g.items.map(it => wizItem(it)).join('')}
-    </div>`).join('');
-  box.querySelectorAll('input').forEach(el =>
-    el.addEventListener('change', () => { $('#pred').style.display = 'none'; }));
-}
-
-$('#btn-wz-all').onclick = () => { wizScope = null; renderWizard(); };
-
-function wizItem(it) {
-  if (it.kind === 'choice') {
-    const opts = it.values.map(v =>
-      `<label><input type="radio" name="wz_${esc(it.name)}" value="${esc(v)}">${esc(v)}</label>`
-    ).join('');
-    return `<div class="wzi"><span class="nm">${esc(it.name)}</span>
-              <span class="opts2">${opts}
-                <label><input type="radio" name="wz_${esc(it.name)}" value="" checked>unset</label>
-              </span></div>`;
-  }
-  if (it.kind === 'bool') {
-    return `<div class="wzi"><label><input type="checkbox" data-var="${esc(it.name)}">
-              <span class="nm">${esc(it.name)}</span></label></div>`;
-  }
-  return `<div class="wzi"><span class="nm">${esc(it.name)}</span>
-            <input type="text" data-num="${esc(it.name)}" placeholder="value (blank = unset)"
-                   style="flex:1;min-width:120px"></div>`;
+function resetDut() {
+  dutProps = {}; wizGroups = null; wizErr = false; dimmed = new Set();
+  swAt.clear();                  // 切換點掛在這個專案的 row_id 上
+  paintDutBar();
 }
 
 async function loadWizard() {
+  if (wizLoading) return;
+  wizLoading = true;
+  try {
+    const r = await (await fetch('/acqua/api/wizard-options')).json();
+    if (!r.ok) throw new Error(r.error || 'failed');
+    wizGroups = r.state?.wizard_groups || [];
+    wizScopes = r.state?.wizard_scopes || {};
+    wizErr = false;
+  } catch (e) {
+    wizErr = true;
+    addLog('Reading the DUT properties of this project failed: ' + e, 'warn');
+  } finally { wizLoading = false; paintDutBar(); }
+}
+
+/** 測項清單上方那一行。專案需要、卻沒填的時候用警告色 —— 那代表 ACQUA 會沿用舊值。 */
+function paintDutBar() {
+  const bar = $('#dut-bar');
+  const sum = DutProps.summary(dutProps, 6, wizGroups);
+  const need = (wizGroups || []).length > 0;
+  bar.style.display = (S.smds || []).length ? '' : 'none';
+  bar.classList.toggle('unset', !sum && need);
+  bar.classList.toggle('none', !sum && !need);
+  $('#dut-sum').textContent = sum
+    || (wizErr ? 'could not read — press Set… to retry'
+        : wizGroups === null ? 'reading…'
+        : need ? 'not set — ACQUA keeps whatever the last DUT left'
+        : 'not needed for this project');
+  $('#dut-sum').title = sum ? Object.entries(dutProps).map(([k, v]) => `${k} = ${v}`).join('\n') : '';
+  $('#btn-dut').textContent = sum ? 'Edit…' : 'Set…';
+}
+
+async function openDut(scope = null) {
+  if (wizGroups === null) {
+    showBusy('Reading the wizard options');
+    await loadWizard();
+    hideBusy();
+    if (wizGroups === null) return;
+  }
+  DutProps.open({
+    groups: wizGroups, scopes: wizScopes, scope, values: dutProps,
+    title: scope || 'DUT properties',
+    okLabel: (wizGroups.length ? 'Apply — tick the items for this DUT' : 'Apply'),
+    onOk: async (v) => { dutProps = v; paintDutBar(); await autoPick(); },
+    // 開跑前一定會寫進 ACQUA 並讀回比對 —— 不需要「現在就寫」那顆
+    links: [{label: "Copy ACQUA's current answers", run: readAcquaVars,
+             tip: 'Fill the form with what the wizards in ACQUA were last answered'}],
+  });
+}
+$('#btn-dut').onclick = () => openDut();
+
+/** ACQUA 目前的精靈變數 → 表單(「上次在 ACQUA 精靈裡選了什麼」)。
+    只拿這個專案精靈認得的、使用者設定的 —— 量測產生的不是答案。 */
+async function readAcquaVars() {
+  showBusy('/acqua/api/variables');
   let r;
-  try { r = await (await fetch('/acqua/api/wizard-options')).json(); }
-  catch (e) { addLog('Loading wizard options failed: ' + e, 'warn'); return; }
-  wizGroups = r.state?.wizard_groups || [];
-  wizScopes = r.state?.wizard_scopes || {};
-  wizLoaded = true;
-  renderWizard();
-  const n = wizGroups.reduce((a, g) => a + g.items.length, 0);
-  addLog(`Wizard: ${n} variable(s) in ${wizGroups.length} group(s)`);
-}
-
-function addVarRow(name = '', value = '') {
-  const d = document.createElement('div');
-  d.className = 'var';
-  d.innerHTML = `<input type="text" class="vname" placeholder="variable" value="${name}">
-                 <input type="text" class="vval" placeholder="value" value="${value}">
-                 <button class="del">✕</button>`;
-  d.querySelector('.del').onclick = () => d.remove();
-  $('#vars').appendChild(d);
-}
-
-function collectVars() {
-  // 通用版:不認得任何特定變數名,一律照精靈生出來的控制項收。
+  try { r = await (await fetch('/acqua/api/variables')).json(); hideBusy(); }
+  catch (e) { failBusy('Error', String(e)); return; }
+  const known = new Set((wizGroups || []).flatMap(g => g.items.map(i => i.name)));
   const out = {};
-  document.querySelectorAll('#wz-body input[type=radio]:checked').forEach(el => {
-    if (!el.value) return;                       // 「不指定」不送
-    out[el.name.replace(/^wz_/, '')] = el.value;
-  });
-  document.querySelectorAll('#wz-body input[data-var]').forEach(cb => {
-    if (cb.checked) out[cb.dataset.var] = true;  // 沒勾 = 未設定,跟 ACQUA 精靈一致
-  });
-  document.querySelectorAll('#wz-body input[data-num]').forEach(el => {
-    const v = el.value.trim();
-    if (v) out[el.dataset.num] = v;
-  });
-  // 自訂列
-  document.querySelectorAll('#vars .var').forEach(row => {
-    const n = row.querySelector('.vname').value.trim();
-    const v = row.querySelector('.vval').value.trim();
-    if (n) out[n] = v;
-  });
+  for (const v of (r.state?.variables || [])) {
+    if (!known.has(v.name) || v.state === 1) continue;        // 1 = MEASURED
+    const low = String(v.value).toLowerCase();
+    if (v.value === true || low === 'true') out[v.name] = true;
+    else if (v.value === false || low === 'false') out[v.name] = false;
+    else if (low !== '') out[v.name] = String(v.value);
+  }
+  addLog(`Loaded ${Object.keys(out).length} DUT propert(ies) from ACQUA`);
   return out;
 }
 
-function showPrediction(p) {
-  if (!p) { $('#pred').style.display = 'none'; return; }
-  $('#pred').style.display = '';
-  $('#pred-n').textContent = p.will_run;
-  $('#pred-total').textContent = `of ${p.total} will run (${p.skipped} skipped)`;
-  const pct = p.total ? Math.round(p.will_run / p.total * 100) : 0;
-  let s = `${pct}%`;
-  if (p.uncertain) s += ` · ${p.uncertain} low-confidence (conditions use measured variables)`;
-  $('#pred-sub').textContent = s;
-  updateVarSummary();
-}
-
-
-// ── 變數驅動 modal ────────────────────────────
-const openVarOv  = (scope = null) => {
-  wizScope = scope;                          // null = 顯示全部
-  $('#varov').classList.add('on');
-  if (!wizGroups.length) loadWizard();       // 第一次打開才去讀,省一次往返
-  else renderWizard();
-};
-const closeVarOv = () => { $('#varov').classList.remove('on'); updateVarSummary(); };
-$('#btn-var-done').onclick = closeVarOv;
-$('#varov').addEventListener('click', e => { if (e.target.id === 'varov') closeVarOv(); });
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && $('#varov').classList.contains('on')) closeVarOv();
-});
-
-/** 把 modal 裡的設定濃縮成頁面上那一行 —— 不用打開也知道現在設了什麼 */
-function updateVarSummary() {
-  const parts = [];
-  document.querySelectorAll('#wz-body input[type=radio]:checked').forEach(el => {
-    if (el.value) parts.push(el.value);
-  });
-  const on = [...document.querySelectorAll('#wz-body input[data-var]:checked')]
-    .map(el => el.dataset.var);
-  if (on.length) parts.push(on.length <= 2 ? on.join(', ') : `${on.slice(0,2).join(', ')} +${on.length - 2}`);
-  const custom = [...document.querySelectorAll('#vars .var .vname')]
-    .filter(el => el.value.trim()).length;
-  if (custom) parts.push(`${custom} custom`);
-
-  // 摘要列已經拿掉了(原本的「4. 執行設定」)—— 這裡只留 log,
-  // 讓「設定了什麼」還是查得到。
-  if (parts.length) addLog('DUT properties: ' + parts.join(' · '));
-}
-
-$('#btn-var-add').onclick  = () => addVarRow();
-$('#btn-wz-reload').onclick = (e) => { e.preventDefault(); loadWizard(); };
-
-// ── 依 DUT 屬性自動勾選 ──────────────────────
-// 這是「變數驅動」在設計 A 底下的角色:它只負責勾選,不負責執行。
-// 需要人工操作的項目一律不勾 —— 否則就沒辦法按下開始就走人。
-// 「套用」把三件事合成一步:算出要跑哪些 → 勾起來 → 關掉 modal。
-// 原本要按「預覽」→ 關掉 →「依條件勾選」,三次才做完一件事。
-$('#btn-wz-apply').onclick = async () => {
-  await autoPick({closeAfter: true});
-};
-
-async function autoPick({closeAfter} = {}) {
+// ── Apply:照這組 DUT 屬性勾選 ─────────────────────
+// 算出「ACQUA 自己整批跑時會跑哪些」並勾起來,其餘變淺。
+// 需要人工的(精靈本身)一律不勾 —— 答案已經在 DUT 屬性裡了。
+async function autoPick() {
+  if (!(wizGroups || []).length) return;     // 沒有條件執行:勾選照舊
+  if (!(S.smds || []).length) { addLog('Load the items first', 'warn'); return; }
   showBusy('Picking items');
   let r;
-  try { r = await post('/acqua/api/predict', {variables: collectVars()}, {quiet: true}); hideBusy(); }
+  try { r = await post('/acqua/api/predict', {variables: dutProps}, {quiet: true}); hideBusy(); }
   catch (e) { failBusy('Error', String(e)); return; }
   if (!r.ok) { failBusy('Pick failed', r.error || ''); return; }
 
   const p = r.state?.prediction;
   if (!p || !p.run_ids) { addLog('The prediction returned nothing to tick', 'warn'); return; }
-
-  if (!(S.smds || []).length) {
-    addLog('Load the items first', 'warn');
-    return;
-  }
 
   selected.clear();
   const known = new Set((S.smds || []).map(s => s.row_id));
@@ -1290,388 +936,34 @@ async function autoPick({closeAfter} = {}) {
   const keep = new Set(p.run_ids);
   dimmed = new Set((S.smds || []).map(s => s.row_id).filter(id => !keep.has(id)));
   renderSmds();
-  showPrediction(p);
 
-  let msg = `${selected.size} ticked`;
+  let msg = `${selected.size} ticked for this DUT`;
   const mex = (p.manual_excluded || []).length;
-  if (mex) msg += `, ${mex} manual item(s) excluded`;
+  if (mex) msg += `, ${mex} wizard item(s) left out (answered by the DUT properties)`;
   if (p.uncertain) msg += `, ${p.uncertain} low-confidence (ticked — please check)`;
   if (missed) msg += `. ${missed} not in the current list (filtered out?)`;
-  addLog(msg, mex || missed ? 'warn' : 'info');
-
-  if (mex) {
-    addLog('Excluded: ' + (p.manual_excluded || []).map(x => x.title).join(', '), 'warn');
-  }
-  if (closeAfter) closeVarOv();
-}
-$('#btn-var-push').onclick = (e) => { e.preventDefault();
-  post('/acqua/api/variables', {values: collectVars()}); };
-// 從 ACQUA 讀回變數 → 盡量回填到表單控制項,表單沒有的才放進「自訂變數」
-$('#btn-var-read').onclick = async (e) => {
-  e.preventDefault();
-  showBusy('/acqua/api/variables');
-  let r;
-  try { r = await (await fetch('/acqua/api/variables')).json(); hideBusy(); }
-  catch (e) { failBusy('Error', String(e)); return; }
-
-  const vs = r.state?.variables || [];
-  if (!vs.length) { addLog('ACQUA has no variables set', 'warn'); return; }
-
-  // 通用回填:不認得任何特定變數名,照精靈生出來的控制項對。
-  const known = new Set();
-  const truthy = v => v === true || ['1', 'true', 'yes', 'on'].includes(String(v).toLowerCase());
-
-  for (const v of vs) {
-    const radio = document.querySelector(
-      `#wz-body input[name="wz_${v.name}"][value="${String(v.value).replace(/"/g, '&quot;')}"]`);
-    if (radio) { radio.checked = true; known.add(v.name); continue; }
-    const cb = document.querySelector(`#wz-body input[data-var="${v.name}"]`);
-    if (cb) { cb.checked = truthy(v.value); known.add(v.name); continue; }
-    const num = document.querySelector(`#wz-body input[data-num="${v.name}"]`);
-    if (num) { num.value = String(v.value); known.add(v.name); }
-  }
-
-  // 精靈沒有對應控制項的 → 自訂列
-  $('#vars').innerHTML = '';
-  const extra = vs.filter(v => !known.has(v.name));
-  extra.forEach(v => addVarRow(v.name, String(v.value)));
-
-  $('#pred').style.display = 'none';
-  updateVarSummary();
-  addLog(`Read ${vs.length} variable(s) (${vs.length - extra.length} into the form,`
-         + `${extra.length} as custom rows)`);
-};
-
-
-$('#btn-run').onclick = async () => {
-  askNotifyPermission();          // 借這一下使用者動作去要通知授權
-  if (!selected.size) {
-    addLog('x Nothing selected', 'error');
-    showRunFail('Nothing selected.\n\nUse the DUT properties wizard to pick automatically,'
-              + ' or tick items in the list below.');
-    return;
-  }
-  const picked = (S.smds || []).filter(s => selected.has(s.row_id));
-  const manual = picked.filter(s => s.kind === 'manual');
-  const script = picked.filter(s => s.kind === 'script');
-  if (manual.length) {
-    addLog(`${manual.length} manual item(s) selected — the run will pause for you:`
-         + manual.map(s => s.title).join('、'), 'warn');
-  }
-  // 腳本測項不一定會開視窗(實測 switch devices 就不會),所以不擋,只提醒。
-  // 真的跳出來的話,視窗監看器會端到網頁上讓你回答。
-  if (script.length) {
-    addLog(`${script.length} script item(s) in this batch — they may open a window; `
-         + `you will be asked here if they do`, 'warn');
-  }
-
-  openNameOv();               // 先問這一批叫什麼,再真的送出
-};
-
-// ── ① 為這一批命名 ─────────────────────────────
-// ACQUA 的 ResultComment 是「整批一個名字」—— 每筆 StartSingleMeasurement
-// 都帶同一個字串,存成結果的 Description。所以這裡問一次就夠。
-const RN_KEY = 'acqua.runNames';
-const rnRecent = () => {
-  try { return JSON.parse(localStorage.getItem(RN_KEY) || '[]'); }
-  catch (e) { return []; }
-};
-function rnRemember(name) {
-  if (!name) return;
-  const list = [name, ...rnRecent().filter(x => x !== name)].slice(0, 8);
-  try { localStorage.setItem(RN_KEY, JSON.stringify(list)); } catch (e) {}
+  addLog(msg, missed ? 'warn' : 'info');
 }
 
-function openNameOv() {
-  const recent = rnRecent();
-  $('#run-name').value = recent[0] || '';
-  $('#rn-info').textContent =
-    `${selected.size} items · ${S.open_project || ''} / ${S.measurement_object || ''}`;
-  $('#rn-recent').innerHTML = recent.length
-    ? '<span class="hint" style="align-self:center">Recent:</span>'
-      + recent.map(x => `<button data-rn="${esc(x)}" title="${esc(x)}">${esc(x)}</button>`).join('')
+
+/** 「開跑前會寫哪些 DUT 屬性」一行。沒填但專案需要時講清楚後果。 */
+function dutLine() {
+  const sum = DutProps.summary(dutProps, 8, wizGroups);
+  if (sum) return `DUT properties (written to ACQUA first): <b>${esc(sum)}</b>`;
+  return (wizGroups || []).length
+    ? '<span style="color:var(--warn)">⚠ No DUT properties — ACQUA keeps whatever '
+      + 'the last DUT left. Set them above the item list.</span>'
     : '';
-  $('#nameov').classList.add('on');
-  $('#run-name').focus();
-  $('#run-name').select();
 }
-
-$('#rn-recent').onclick = (e) => {
-  const b = e.target.closest('button[data-rn]');
-  if (!b) return;
-  $('#run-name').value = b.dataset.rn;
-  $('#run-name').focus();
-};
-$('#btn-name-cancel').onclick = () => $('#nameov').classList.remove('on');
-$('#btn-name-go').onclick = () => startRun($('#run-name').value.trim());
-$('#run-name').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') startRun($('#run-name').value.trim());
-});
-
-async function startRun(comment) {
-  $('#nameov').classList.remove('on');
-  rnRemember(comment);
-  showRunPending('Submitting…',
-    `${selected.size} items · ${comment || '(unnamed)'}`);
-
-  // 帶上「我是在哪個上下文挑的」—— 後端會比對,不一致就拒絕。
-  // 光靠 row_id 擋不住:不同資料庫的同一個 id 都存在,指的卻是不同測項。
-  const j = await post('/acqua/api/run',
-                       {row_ids: [...selected], ctx: S.ctx, comment},
-                       {quiet: true, timeout: 30});
-  if (!j.ok) {
-    showRunFail(j.error || 'Submit failed');
-    NOTIFY.attention('Submit failed', j.error || '');
-    return;
-  }
-
-  $('#r-title').textContent = 'ACQUA is preparing…';
-  $('#r-meta').textContent  = `${j.queued} items submitted`;
-  addLog(`Submitted ${j.queued} items · name "${comment || '(unnamed)'}"`, 'info');
-}
-
-// ── ② 執行紀錄:PASS / FAIL 兩大類,各自按狀態碼分組 ────
-// 狀態碼名稱由後端給(/api/status-codes),前端不自己抄一份 ——
-// 抄了就有兩份真相,而 0-8 的語意是從 TypeLib 來的。
-let codeInfo = null;          // {code: {name, ours, passing}}
-let rcOpen = new Set();       // 展開了哪些狀態碼
-
-async function loadCodes() {
-  if (codeInfo) return codeInfo;
-  const r = await (await fetch('/acqua/api/status-codes')).json();
-  codeInfo = {};
-  (r.codes || []).forEach(c => { codeInfo[c.code] = c; });
-  return codeInfo;
-}
-
-/** 依狀態碼分組。回傳 [{code, name, ours, items}] */
-function rcGroups(results) {
-  const by = new Map();
-  results.forEach(r => {
-    const code = (r.code === null || r.code === undefined) ? 'x' : r.code;
-    if (!by.has(code)) by.set(code, []);
-    by.get(code).push(r);
-  });
-  const ord = c => (c === 'x' ? 99 : Number(c));
-  return [...by.entries()]
-    .sort((a, b) => ord(a[0]) - ord(b[0]))
-    .map(([code, items]) => {
-      const info = codeInfo[code] || {};
-      return {code, items, ours: !!info.ours, unknown: !!info.unknown,
-              name: info.name || (code === 'x' ? 'No status code' : 'Unknown(' + code + ')')};
-    });
-}
-
-function renderRecords() {
-  const res = S.results || [];
-  const pass = res.filter(r => r.passed), fail = res.filter(r => !r.passed);
-  $('#rc-p').textContent = pass.length;
-  $('#rc-f').textContent = fail.length;
-  $('#rc-t').textContent = res.length;
-  $('#rc-head').textContent = res.length
-    ? `${S.open_project || ''} / ${S.measurement_object || ''}`
-    : 'No results yet';
-
-  const block = (label, list, cls) => {
-    if (!list.length) return '';
-    return `<div class="rc-grp"><h4>${label} (${list.length})</h4>`
-      + rcGroups(list).map(g => {
-          const key = cls + ':' + g.code;
-          const open = rcOpen.has(key);
-          return `<div class="rc-row" data-k="${esc(key)}">
-              <span class="code">${g.code === 'x' ? '—' : g.code}</span>
-              <span class="nm">${esc(g.name)}</span>
-              ${g.unknown ? '<span class="ours">not reported — not a verdict</span>'
-                 : (g.ours ? '<span class="ours">ours</span>' : '')}
-              <span class="n">${g.items.length}</span>
-              <span class="hint">${open ? '▲' : '▼'}</span>
-            </div>`
-            + (open
-               ? '<div class="rc-items">' + g.items.map(x =>
-                   `<div>#${x.row_id} ${esc(x.title || '')}`
-                   + (x.path ? `<br><small>${esc(x.path)}</small>` : '')
-                   + '</div>').join('') + '</div>'
-               : '');
-        }).join('')
-      + '</div>';
-  };
-
-  // 擺位未套用的清單排在最前面(計畫書防線 ⑤)。
-  // 它跟 PASS / FAIL 是**兩件不同的事** —— 一筆可以 PASS 又同時可疑,
-  // 所以不能併進狀態碼分組,要獨立一區。
-  const warn = S.setup_not_applied || [];
-  const warnBlock = warn.length
-    ? `<div class="rc-grp"><h4>⚠️ Setup not applied (${warn.length})</h4>`
-      + `<div class="warnbox" style="margin:0 0 8px">Measured at whatever
-           position the rig was already in — the data may be wrong.</div>`
-      + warn.map(w => `<div class="sw-row">#${w.row_id} ${esc(w.title || '')}
-           <br><small>wanted &ldquo;${esc(w.wanted || '')}&rdquo; — ${esc(w.reason || '')}</small>
-         </div>`).join('')
-      + '</div>'
-    : '';
-
-  const html = warnBlock + block('PASS', pass, 'p') + block('FAIL', fail, 'f');
-  $('#rc-body').innerHTML = html || '<div class="empty">No results yet</div>';
-}
-
-$('#rc-body').onclick = (e) => {
-  const row = e.target.closest('.rc-row');
-  if (!row) return;
-  const k = row.dataset.k;
-  if (rcOpen.has(k)) rcOpen.delete(k); else rcOpen.add(k);
-  renderRecords();
-};
-async function openRecords() {
-  await loadCodes();
-  renderRecords();
-  $('#recov').classList.add('on');
-}
-// 統計區塊本身可點（有 cursor:pointer 與 title 提示),按鈕是給
-// 不會想到去點數字的人用的。兩個入口就夠,不需要第三個。
-$('#btn-records').onclick = openRecords;
-$('#stats').onclick       = openRecords;
-$('#btn-sw-which').onclick = openRecords;   // 明細就在紀錄最上面那一區
-$('#btn-rec-close').onclick = () => $('#recov').classList.remove('on');
-$('#btn-rec-csv').onclick   = () => { location.href = '/acqua/api/results.csv'; };
 
 // ── ③ 清除殘留 ─────────────────────────────────
 // 同一台機器可能有好幾個 port 各跑過一輪,或上一輪跑到一半就掛了 ——
 // running 卡在 True,新的一批就送不出去。這顆把我們這邊歸零。
 // 「清除殘留」搬到側邊欄的 drawer 裡(見 _nav.html)。
 
-let paused = false;
-let _wasRunning = false;
-
 // 離開站台的提醒在 _leaveguard.html(plans.html 也用同一份)。
 // 這裡只告訴它怎麼判斷「現在忙不忙」。
 window.__isBusy = () => !!(S && S.running);
-$('#btn-pause').onclick = async () => {
-  await fetch(paused ? '/acqua/api/resume' : '/acqua/api/pause', {method:'POST'});
-  addLog(paused ? 'Resumed' : 'Paused', paused ? 'info' : 'warn');
-};
-armConfirm($('#btn-cancel'), () => requestCancel(false),
-           {label: 'Stop the run?'});
-
-// ── 通知:讓人不用一直盯著螢幕 ────────────────
-// 遇到需要人操作的時候才叫人,平常安靜跑完。
-const NOTIFY = {
-  enabled: true,
-  _baseTitle: document.title,
-  _flash: null,
-  _ctx: null,
-
-  /** 嗶一聲。用 WebAudio 合成,不需要音檔,也不會被瀏覽器的自動播放擋掉
-      (因為是使用者按過按鈕之後才會觸發)。 */
-  beep(times = 2) {
-    if (!this.enabled) return;
-    try {
-      this._ctx = this._ctx || new (window.AudioContext || window.webkitAudioContext)();
-      const ctx = this._ctx;
-      for (let i = 0; i < times; i++) {
-        const t0 = ctx.currentTime + i * 0.22;
-        const osc = ctx.createOscillator(), gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(880, t0);
-        gain.gain.setValueAtTime(0.0001, t0);
-        gain.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
-        osc.connect(gain); gain.connect(ctx.destination);
-        osc.start(t0); osc.stop(t0 + 0.2);
-      }
-    } catch (e) { /* 沒有 WebAudio 就算了 */ }
-  },
-
-  /** 分頁標題閃爍 —— 縮到工作列也看得到 */
-  flash(text) {
-    this.stopFlash();
-    let on = false;
-    this._flash = setInterval(() => {
-      document.title = (on = !on) ? text : this._baseTitle;
-    }, 900);
-  },
-  stopFlash() {
-    if (this._flash) { clearInterval(this._flash); this._flash = null; }
-    document.title = this._baseTitle;
-  },
-  /** 平常顯示進度,讓人瞄一眼工作列就知道跑到哪 */
-  progress(idx, total) {
-    if (this._flash) return;          // 正在閃警告就別蓋掉
-    document.title = (idx && total) ? `(${idx}/${total}) ${this._baseTitle}`
-                                    : this._baseTitle;
-  },
-
-  /** 桌面通知。沒授權就靜靜跳過,不騷擾。 */
-  desktop(title, body) {
-    if (!this.enabled) return;
-    try {
-      if (!('Notification' in window) || Notification.permission !== 'granted') return;
-      const n = new Notification(title, {body, requireInteraction: true});
-      n.onclick = () => { window.focus(); n.close(); };
-    } catch (e) { /* 忽略 */ }
-  },
-
-  /** 需要人來處理 —— 三種一起上 */
-  attention(title, body) {
-    this.beep(3);
-    this.flash('Needs you — ' + this._baseTitle);
-    this.desktop(title, body);
-  },
-  /** 好消息,叫一聲就好 */
-  done(title, body) {
-    this.beep(1);
-    this.stopFlash();
-    this.desktop(title, body);
-  },
-};
-
-// 授權要由使用者動作觸發,借「開始執行」那一下去要
-async function askNotifyPermission() {
-  try {
-    if ('Notification' in window && Notification.permission === 'default') {
-      await Notification.requestPermission();
-    }
-  } catch (e) { /* 忽略 */ }
-}
-
-// ── ACQUA 開了對話框在等人 ────────────────────
-let _lastBlockHwnd = null;
-function renderBlocking(b) {
-  const box = $('#r-block');
-  if (!box) return;
-  if (!b) {
-    box.style.display = 'none';
-    if (_lastBlockHwnd !== null) { _lastBlockHwnd = null; NOTIFY.stopFlash(); }
-    return;
-  }
-  // 只在「新的」視窗出現時叫一次,不要每次輪詢都嗶
-  if (b.hwnd !== _lastBlockHwnd) {
-    _lastBlockHwnd = b.hwnd;
-    NOTIFY.attention('ACQUA needs input',
-                     `${b.title}\n${(b.buttons || []).join(' / ') || 'This window needs an answer'}`);
-  }
-  box.style.display = '';
-  $('#rb-title').textContent = `[${b.cls}] ${b.title}`;
-  $('#rb-msg').textContent   = b.message || '';
-
-  const btns = $('#rb-btns');
-  btns.innerHTML = '';
-  for (const label of (b.buttons || [])) {
-    const el = document.createElement('button');
-    el.textContent = label;
-    el.onclick = async () => {
-      await post('/acqua/api/blocking', {hwnd: b.hwnd, action: 'click:' + label});
-      renderBlocking(null);
-    };
-    btns.appendChild(el);
-  }
-  const close = document.createElement('button');
-  close.textContent = 'Close the window';
-  close.onclick = async () => {
-    await post('/acqua/api/blocking', {hwnd: b.hwnd, action: 'close'});
-    renderBlocking(null);
-  };
-  btns.appendChild(close);
-}
 
 // ── 把目前勾選的存成計畫 ──────────────────────
 // 計畫清單與接續執行在 /acqua/plans 那一頁,這裡只負責「存」。
@@ -1679,15 +971,17 @@ $('#btn-plan-save').onclick = async () => {
   if (!selected.size) { addLog('Nothing selected — cannot save a plan', 'warn'); return; }
   // 存「路徑 + 名稱」而不只是 row_id —— 計畫可能之後在別的資料庫執行,
   // 而 row_id 跨庫必然重疊且指到別的測項(見 acqua/context.py)。
-  const byId = new Map((S.smds || []).map(s => [s.row_id, s]));
-  const items = [...selected].map(id => {
-    const s = byId.get(id) || {};
+  const target = new Map(switchTargets());
+  const items = pickedInOrder().map(s => {
+    const id = s.row_id;
     // occ = 同路徑同名的第幾個。實測有 11% 的測項光靠 (路徑,名稱) 分不開,
     // 沒有它跨庫還原就會漏掉那些。
     // sig = 前後鄰居的簽章。序號會因為增刪或調換而位移,鄰居不會 ——
     // 有它才能在位移時自動校正回原本那一筆。
-    return {row_id: id, title: s.title || '', path: s.path || '',
-            occ: s.occ, sig: s.sig, smd_type: s.smd_type};
+    const it = {row_id: id, title: s.title || '', path: s.path || '',
+                occ: s.occ, sig: s.sig, smd_type: s.smd_type, number: s.number};
+    if (target.has(id)) it.setup = target.get(id);
+    return it;
   });
   // 先攤開來確認 —— 存了什麼、幾項、存去哪個專案,按下去之前就看得到
   planItems = items;
@@ -1696,8 +990,10 @@ $('#btn-plan-save').onclick = async () => {
   $('#pv-src').textContent =
     [S.database, S.open_project, S.measurement_object].filter(Boolean).join(' / ');
   $('#pv-n').textContent = items.length;
+  $('#pv-dut').innerHTML = dutLine();
   $('#pv-items').innerHTML = items.map(x =>
-    `<div>#${x.row_id} ${esc(x.title)}`
+    `<div>${x.number ?? ''} · ${esc(x.title)}`
+    + (x.setup ? ` <span style="color:var(--brand)">↓ <b>${esc(x.setup.name)}</b></span>` : '')
     + (x.path ? `<br><small>${esc(x.path)}</small>` : '') + '</div>').join('');
   $('#pv-msg').textContent = '';
   $('#btn-pv-save').disabled = false;
@@ -1725,7 +1021,7 @@ $('#btn-pv-save').onclick = async () => {
     title: $('#pv-title').value,
     description: $('#pv-desc').value,
     items: planItems,
-    variables: collectVars(),
+    variables: dutProps,
   }, {quiet: true});
   if (!r.ok) {
     $('#pv-msg').innerHTML = `<b style="color:var(--fail)">${esc(r.error || 'Save failed')}</b>`;
@@ -1749,6 +1045,8 @@ $('#btn-pv-save').onclick = async () => {
   const tick = () => {
     $('#pv-msg').innerHTML =
       `<span class="pv-ok">Saved "${esc(r.plan.title)}" (${r.plan.count} items)</span>`
+      + `<br><a href="/acqua/plans#plan=${encodeURIComponent(r.plan.id)}">`
+      + `Add setup switches / run it on the Sequence page →</a>`
       + `<br><small>Selection cleared · closing in ${left}s</small>`;
     if (left-- <= 0) closePlanOv();
   };
@@ -1757,275 +1055,7 @@ $('#btn-pv-save').onclick = async () => {
   pvTimer = setInterval(tick, 1000);
 };
 
-// 報告產生完不直接落地 —— 跳出視窗讓使用者決定檔名與位置。
-// (伺服器就跑在本機,所以「存到 D:\...」是真的存到那裡)
-let repSrc = '';
-$('#btn-report').onclick = async () => {
-  const r = await post('/acqua/api/report', {});
-  if (!r.ok) return;
-  repSrc = r.result || '';
-  $('#rep-src').textContent = `Staged at ${repSrc}`
-      + (r.size ? ` (${(r.size / 1024).toFixed(0)} KB)` : '');
-  $('#rep-name').value = r.suggest_name || '';
-  $('#rep-dir').value  = r.suggest_dir || '';
-  $('#rep-msg').textContent = '';
-  $('#btn-rep-open').style.display = 'none';
-  $('#btn-rep-save').disabled = false;
-  $('#repov').classList.add('on');
-  $('#rep-name').focus();
-  $('#rep-name').select();
-};
-
-async function saveReport(overwrite) {
-  const body = {src: repSrc, filename: $('#rep-name').value,
-                directory: $('#rep-dir').value, overwrite: !!overwrite};
-  const r = await post('/acqua/api/report/save', body, {quiet: true});
-  if (r.ok) {
-    $('#rep-src').textContent = '';
-    $('#btn-rep-save').disabled = true;
-    $('#btn-rep-open').style.display = '';
-    $('#btn-rep-open').dataset.path = r.path;
-    addLog('Report saved to ' + r.path);
-    NOTIFY.desktop('Report saved', r.path);
-    repSrc = '';                       // 已經搬走了,別再說「留在暫存」
-
-    // 事情做完了就該收起來。留三秒讓人看清楚存到哪,
-    // 但只要動到這個視窗(想按開啟資料夾)就取消自動關閉。
-    $('#btn-rep-later').textContent = 'Close';
-    let left = 3;
-    const tick = () => {
-      $('#rep-msg').innerHTML = `Saved to <b>${esc(r.path)}</b>`
-        + `<br><small>Closing in ${left}s</small>`;
-      if (left-- <= 0) { clearInterval(repTimer); repTimer = null; closeRepOv(); }
-    };
-    clearInterval(repTimer);
-    tick();
-    repTimer = setInterval(tick, 1000);
-    return;
-  }
-  if (r.exists && !overwrite) {
-    if (confirm(`${r.error}
-
-${r.path}`)) return saveReport(true);
-    return;
-  }
-  $('#rep-msg').innerHTML = `<b style="color:var(--fail)">${esc(r.error || 'Save failed')}</b>`;
-}
-
-let repTimer = null;
-
-function closeRepOv() {
-  clearInterval(repTimer);
-  repTimer = null;
-  $('#repov').classList.remove('on');
-  if (repSrc) addLog('Report left in the staging folder: ' + repSrc, 'warn');
-}
-
-// 使用者一動這個視窗就別自動關 —— 他可能正要按「開啟所在資料夾」
-$('#repov').addEventListener('mousemove', () => {
-  if (!repTimer) return;
-  clearInterval(repTimer);
-  repTimer = null;
-  const m = $('#rep-msg').querySelector('small');
-  if (m) m.textContent = '(auto-close cancelled)';
-}, {passive: true});
-
-$('#btn-rep-save').onclick  = () => saveReport(false);
-$('#btn-rep-later').onclick = closeRepOv;
-$('#btn-rep-open').onclick = (e) =>
-  post('/acqua/api/report/reveal', {path: e.target.dataset.path}, {quiet: true});
-$('#rep-name').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') saveReport(false);
-});
-$('#btn-csv').onclick      = () => location.href = '/acqua/api/results.csv';
 $('#btn-clearlog').onclick = () => $('#log').innerHTML = '';
-
-// ── ① 執行中的 Modal ────────────────────────
-// 三個階段:pending(送出/啟動中)→ running(正式進度)→ failed(送出失敗)
-let runStart = 0, runHidden = false, runPending = false, runWatch = null;
-
-function showRunPending(title, sub) {
-  runPending = true; runHidden = false;
-  const ov = $('#runov');
-  ov.className = 'ov on pending';
-  $('#r-title').textContent = title;
-  $('#r-meta').textContent = sub || '';
-  $('#r-fail-msg').textContent = '';
-  $('#r-log').textContent = '';
-  clearTimeout(runWatch);
-  // 守門:超過 45 秒還沒真的開始,提醒去看 ACQUA
-  runWatch = setTimeout(() => {
-    if (runPending) {
-      $('#r-meta').textContent =
-        '45s without starting — ACQUA may be showing a dialog, or the engine is busy. Check the ACQUA window.';
-    }
-  }, 45000);
-}
-
-function showRunFail(msg) {
-  runPending = false;
-  clearTimeout(runWatch);
-  const ov = $('#runov');
-  ov.className = 'ov on failed';
-  $('#r-title').textContent = 'Could not start';
-  $('#r-meta').textContent = '';
-  $('#r-fail-msg').textContent = msg || 'Unknown reason';
-}
-
-function hideRunOverlay() {
-  runPending = false;
-  clearTimeout(runWatch);
-  $('#runov').className = 'ov';
-}
-
-function fmtDur(s) {
-  if (!isFinite(s) || s < 0) return '—';
-  const m = Math.floor(s / 60), ss = Math.round(s % 60);
-  return m ? `${m}m ${ss}s` : `${ss}s`;
-}
-
-function renderRunOverlay(s) {
-  const ov = $('#runov');
-  if (!s.running) {
-    // 送出後、後端還沒把 running 翻成 true 的空窗 —— 不要把框收掉
-    if (runPending || ov.classList.contains('failed')) return;
-    ov.classList.remove('on', 'stopping');
-    $('#mini').classList.remove('on');
-    runHidden = false;
-    return;
-  }
-  // 真的跑起來了 → 從 pending 切成正式進度
-  if (runPending) {
-    runPending = false;
-    clearTimeout(runWatch);
-    runStart = Date.now();
-    // ⚠️ 使用者在準備中就按了縮小的話,不要在這裡把大框又打開 ——
-    //    那等於幫他取消了縮小,很煩。
-    ov.className = runHidden ? 'ov' : 'ov on';
-  }
-  // ⚠️ 順序很重要:小視窗要在「縮小就 return」**之前**更新,
-  //    否則一縮小它就凍在按下去那一刻,看起來像當掉。
-  const cur = s.current || {};
-  const idx = cur.index || 0, total = cur.total || 0;
-  const done = s.summary.total;
-
-  // 用「已完成的平均耗時」外推剩餘時間。
-  // 只有 1 筆樣本時估出來毫無意義(卡住那筆會推出「還要 1031 分鐘」),
-  // 所以至少要完成 2 項才顯示。
-  const el = (Date.now() - runStart) / 1000;
-  let eta = '';
-  if (done >= 2 && total > done) {
-    const per = el / done;
-    eta = ` · ${fmtDur(per)} per item · ~${fmtDur(per * (total - done))} left`;
-  } else if (done > 0 && total > done) {
-    eta = ' · estimating…';
-  }
-  syncMini(s, done, total, eta);
-
-  if (runHidden) return;
-  if (!ov.classList.contains('on')) { ov.classList.add('on'); runStart = Date.now(); }
-  ov.classList.toggle('stopping', !!s.cancel_requested);
-
-  $('#r-idx').textContent = idx;
-  $('#r-total').textContent = total;
-  $('#r-bar').style.width = total ? `${Math.round(done / total * 100)}%` : '0%';
-
-  $('#r-title').textContent = s.cancel_requested ? 'Stopping…' : 'Running';
-  $('#r-meta').textContent =
-    `${s.database || ''} · ${s.open_project || ''} · ${s.measurement_object || ''}`;
-
-  // 當前測項 + 它的階層
-  const smd = (s.smds || []).find(x => x.title === cur.title);
-  $('#r-path').textContent = smd?.path || '';
-  $('#r-name').textContent = cur.title || 'Preparing…';
-
-  $('#r-pass').textContent = s.summary.passed;
-  $('#r-fail').textContent = s.summary.failed;
-  $('#r-left').textContent = Math.max(0, total - done);
-
-  const warn = s.setup_not_applied || [];
-  $('#r-setupwarn').style.display = warn.length ? 'block' : 'none';
-  $('#r-sw-n').textContent = warn.length;
-  if (warn.length) {
-    const w = warn[warn.length - 1];
-    $('#r-sw-last').textContent =
-      `latest: #${w.row_id} wanted "${w.wanted || ''}" — ${w.reason || ''}`;
-  }
-  $('#r-eta').textContent = `${fmtDur(el)} elapsed${eta}`;
-
-  $('#r-log').textContent =
-    [...$('#log').childNodes].slice(-4).map(n => n.textContent).join('\\n');
-}
-
-// ── 右下角小視窗 ────────────────────────────
-function syncMini(s, done, total, eta) {
-  const m = $('#mini');
-  // 準備中也要顯示小視窗 —— 不然縮小之後畫面上什麼都沒有,像當掉一樣
-  m.classList.toggle('on', runHidden && (s.running || runPending));
-  m.classList.toggle('stopping', !!s.cancel_requested);
-  if (!runHidden || !(s.running || runPending)) return;
-  if (runPending && !s.running) {
-    $('#m-title').textContent = 'ACQUA is preparing…';
-    $('#m-idx').textContent = '—';
-    $('#m-total').textContent = total || '?';
-    $('#m-bar').style.width = '34%';
-    $('#m-name').textContent = 'Waiting for ACQUA to start';
-    return;
-  }
-  const cur = s.current || {};
-  $('#m-title').textContent = s.cancel_requested ? 'Stopping…' : 'Running';
-  $('#m-idx').textContent = cur.index || 0;
-  $('#m-total').textContent = total;
-  $('#m-bar').style.width = total ? `${Math.round(done / total * 100)}%` : '0%';
-  $('#m-pass').textContent = s.summary.passed;
-  $('#m-fail').textContent = s.summary.failed;
-  $('#m-eta').textContent = eta ? eta.replace(/^ ・ /, '') : '';
-  $('#m-name').textContent = cur.title || '';
-}
-
-// 中止要二次確認 —— 停下來之後剩下的測項要重挑重跑,一整晚的批次
-// 被誤觸就沒了。用兩段式而不是 confirm(),不會把正在跑的畫面卡住。
-async function requestCancel(fromOverlay) {
-  if (fromOverlay) {
-    $('#r-title').textContent = 'Stopping (after the current item)';
-    $('#runov').classList.add('stopping');
-  }
-  addLog('Stop requested — ACQUA stops after the current item', 'warn');
-  await fetch('/acqua/api/cancel', {method: 'POST'});
-}
-armConfirm($('#r-stop'), () => requestCancel(true), {label: 'Stop the run?'});
-$('#r-hide').onclick = () => {
-  runHidden = true;
-  $('#runov').classList.remove('on');
-  $('#mini').classList.add('on');
-  refreshStatus();
-};
-
-// 這個框不該把人關住:Esc 或點背景都等於「縮小」,量測照跑。
-// (真的要停請按中止 —— 縮小只是把畫面收起來。)
-//
-// ⚠️ 這兩個監聽器必須在最外層註冊一次。先前它們被誤植在
-//    #r-hide 的 handler **裡面**,結果是:要先按過一次「Minimise」
-//    Esc 和點背景才會生效,而且每按一次就多疊一組監聽器。
-$('#runov').addEventListener('click', (e) => {
-  if (e.target.id === 'runov' && !$('#runov').classList.contains('failed')) {
-    $('#r-hide').onclick();
-  }
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
-  const ov = $('#runov');
-  if (!ov.classList.contains('on')) return;
-  ov.classList.contains('failed') ? ov.classList.remove('on') : $('#r-hide').onclick();
-});
-// 點小視窗任一處就展開回大框
-$('#mini-head').onclick = () => {
-  runHidden = false;
-  $('#mini').classList.remove('on');
-  $('#runov').classList.add('on');
-  refreshStatus();
-};
-$('#r-close').onclick = hideRunOverlay;
 
 // ── ④ 續跑偵測 ──────────────────────────────
 async function checkLastRun() {
@@ -2073,7 +1103,7 @@ $('#rs-go').onclick = async () => {
   renderSmds();
   addLog(`Ticked the ${selected.size} unfinished item(s)`
        + (missed ? ` (${missed} not in the current list)` : '')
-       + ' — check them, then press Run', missed ? 'warn' : 'info');
+       + ' — save them as a plan and run it on the Sequence page', missed ? 'warn' : 'info');
 };
 $('#rs-drop').onclick = async () => {
   $('#resumeov').classList.remove('on');
@@ -2179,6 +1209,7 @@ document.addEventListener('visibilitychange', () => {
   await checkLastRun();
 })();
 </script>
+{% include '_runmini.html' %}
 {% include '_leaveguard.html' %}
 </body>
 </html>

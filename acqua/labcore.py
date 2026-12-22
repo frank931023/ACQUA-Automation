@@ -211,6 +211,41 @@ def set_pair(pair: str) -> dict:
     return state
 
 
+def condition_issues() -> list:
+    """**量測進行中**呼叫:現在這組接線,量到的會不會是廢資料?回一串說明,沒事回 []。
+
+    只能在量測中問 —— 閒置時的接線是預設那組,ACQUA 要等量測開始(實測
+    十幾秒後)才換成這個 MMD 宣告的那組。所以這支由 backend 在等結果時
+    定期取樣,而不是開跑前問一次。
+
+    檢查的都是「ACQUA 不管、設錯也不會報錯」的那兩塊(見模組開頭):
+      ・接線用到的麥克風通道,那一對的極化電壓沒開
+      ・接線用到 USB Audio Host,但一個 USB 音訊裝置都沒有
+        (2026-12-19 實測:Delay 量到 -1228.8 ms、Correlation 0 %,ACQUA 判 OK)
+    連不上 labCORE 就回 [] —— 這是加碼的檢查,不能反過來擋住量測。
+    """
+    try:
+        dev, mic = connect()
+    except LabCoreUnavailable:
+        return []
+    issues = []
+    try:
+        pairs = [mic.ChannelPair(p).PolarizationVoltage for p in (0, 1)]
+        m = mismatch({"available": True, "pairs": pairs,
+                      "routed": routed_mic_channels(dev)})
+        if m:
+            issues.append(m)
+        blocks = {pin[0] for conn in wiring(dev) for pin in conn}
+        if any(b.startswith("usbaudio|") for b in blocks):
+            usb = read_usb(dev)
+            if usb is not None and not usb["any_device"]:
+                issues.append("接線用到 USB Audio Host,但沒有接任何 USB 音訊裝置 —— "
+                              "量到的是空訊號")
+    except Exception:                                       # noqa: BLE001
+        return issues
+    return issues
+
+
 def mismatch(state: dict) -> str:
     """接線用到的通道有沒有供電?有問題回一句說明,沒事回空字串。
 

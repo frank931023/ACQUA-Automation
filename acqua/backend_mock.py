@@ -140,7 +140,7 @@ class MockBackend(AcquaBackend):
         titles = _FAKE_TREE[group][project]
         base = self._smd_cache.setdefault(
             (group, project),
-            [{"row_id": 1000 + i, "title": t,
+            [{"row_id": 1000 + i, "title": t, "number": i + 1,
               # 假的階層 —— 讓 UI 的「顯示階層架構」開關在模擬模式也看得到效果
               "group": (t.split(" - ")[0] if " - " in t else "General"),
               "path": f"{project} / " + (t.split(" - ")[0] if " - " in t else "General"),
@@ -148,10 +148,11 @@ class MockBackend(AcquaBackend):
              for i, t in enumerate(titles)],
         )
         smds = [s for s in base if search.lower() in s["title"].lower()] if search else list(base)
-        # 跟真機一致:標出需要人工操作的項目
-        is_manual = self._manual_matcher()
+        # 跟真機一致:標出需要人工操作的項目(模擬沒有原始碼可讀 → config 的清單)
+        classify = self._classifier()
         for s in smds:
-            s["manual"] = is_manual(s.get("title"))
+            s["kind"] = classify(s)
+            s["manual"] = (s["kind"] == "manual")
         self.state.set(smds=smds)
         return smds
 
@@ -168,8 +169,8 @@ class MockBackend(AcquaBackend):
         """模擬模式沒有真的資料庫,一律放行。"""
         return True
 
-    def run_smds(self, row_ids, comment=None):
-        """逐項執行(模擬)。中止/暫停的語意跟真機一致。"""
+    def run_smds(self, row_ids, comment=None, hardware=None):
+        """逐項執行(模擬)。中止/暫停、切擺位、切硬體設定的語意跟真機一致。"""
         by_id = {s["row_id"]: s for s in self.state.smds}
         targets = [by_id[r] for r in row_ids if r in by_id]
         total = len(targets)
@@ -180,6 +181,7 @@ class MockBackend(AcquaBackend):
         self.state.clear_results()
         self.state.set(running=True, cancel_requested=False)
         self.state.log(f"=== 開始:共 {total} 筆測項(模擬)===")
+        self.begin_hardware(hardware)
 
         rl = self.state.runlog
         if rl:
@@ -212,6 +214,7 @@ class MockBackend(AcquaBackend):
             if self.state.cancel_requested:         # 等換擺位的時候按了 Stop
                 self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
                 break
+            self.apply_hardware(smd)
 
             # 模擬量測期間的進度回報
             duration = self._rng.uniform(*_MOCK_SECONDS_PER_SMD)
@@ -226,16 +229,16 @@ class MockBackend(AcquaBackend):
             status = "MEAS_DONE_OK" if passed else "MEAS_DONE_NOT_OK"
 
             rec = self.state.add_result(smd["title"], smd["row_id"], status,
-                                        passed, attempt)
+                                        passed, attempt, hw_warn=self.hardware_issue())
             if rl:
-                rl.record(smd["row_id"], smd["title"], status, passed, attempt,
-                          setup_warn=rec.get("setup_warn", ""))
+                rl.record(rec)
             self.state.log(f"    → {'PASS' if passed else 'FAIL'}",
                            "info" if passed else "error")
 
             i += 1
 
         self.state.set(running=False, current=None, progress=None)
+        self.finish_hardware()
         if rl:
             rl.finish(canceled=self.state.cancel_requested)
         warn = self.log_setup_warnings()
@@ -268,6 +271,16 @@ class MockBackend(AcquaBackend):
             self.state.log(f"  變數 {k} = {v!r}")
             n += 1
         self.state.log(f"【模擬模式】已寫入 {n} 個變數")
+        self.list_variables()
+        return n
+
+    def delete_variables(self, names):
+        n = 0
+        for k in list(names or ()):
+            if k in self._vars:
+                del self._vars[k]
+                n += 1
+                self.state.log(f"  刪掉變數 {k}")
         self.list_variables()
         return n
 
@@ -326,7 +339,8 @@ class MockBackend(AcquaBackend):
 
     def predict_run_set(self, variables=None):
         if variables:
-            self._vars.update(variables)
+            from .wizard import effective_vars
+            self._vars.update(effective_vars(variables, self.wizard_options()))
         kept, skipped = self._conditional_filter()
         r = {
             "will_run": [{"row_id": s["row_id"], "title": s["title"], "why": "", "sure": True}
@@ -398,19 +412,21 @@ class MockBackend(AcquaBackend):
         return getattr(self, "_hw_active", self._MOCK_HW[0])
 
     def wizard_options(self):
-        """模擬版:直接給一組跟真機同名的選項,方便測 UI。"""
-        groups = [
-            {"title": "量測範圍", "items": [
-                {"name": "DUT_speakerphone_type", "kind": "choice",
-                 "values": ["Personal", "Shared"], "used_by": 105}]},
-            {"title": "連接方式", "items": [
-                {"name": "DUT_connection_type", "kind": "choice",
-                 "values": ["Android", "Bluetooth", "USB", "USB dongle"], "used_by": 26}]},
-            {"title": "DUT 特性", "items": [
-                {"name": "DUT_premium_reqs", "kind": "bool", "values": [], "used_by": 94},
-                {"name": "DUT_is_deskphone", "kind": "bool", "values": [], "used_by": 4}]},
-        ]
-        self.state.set(wizard_groups=groups,
-                       wizard_scopes=self.config.get("wizard_scopes") or {})
-        self.state.log("【模擬模式】精靈選項 %d 組" % len(groups))
+        """模擬版:用 repo 裡那份官方 DUT 精靈的副本(acqua_scripts/)當作
+        「DUT & Measurement Wizard」的原始碼 —— 跟真機走同一條 build_wizard。"""
+        import os
+        from .wizard import build_wizard
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        path = os.path.join(here, "acqua_scripts", "gui_1_dut_meas_wizard.py")
+        rows = [{"idTreeItem": s["row_id"], "Title": s["title"], "LeftNode": i,
+                 "ItemType": "IType_SMD", "ConditionalExecution": ""}
+                for i, s in enumerate(self.state.smds or [])]
+        scripts = {}
+        if os.path.exists(path):
+            src = open(path, encoding="utf-8").read()
+            scripts = {r["idTreeItem"]: {"file": "dut_meas_wizard.py", "source": src}
+                       for r in rows if r["Title"] == "DUT & Measurement Wizard"}
+        groups, scopes = build_wizard(rows, scripts, self.config.get("wizard_scopes") or {})
+        self.state.set(wizard_groups=groups, wizard_scopes=scopes)
+        self.state.log("【模擬模式】精靈 %d 題" % len(groups))
         return groups

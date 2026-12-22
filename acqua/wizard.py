@@ -1,26 +1,26 @@
 # -*- coding: utf-8 -*-
-"""從專案樹反推「精靈」該長什麼樣子。
+"""DUT 屬性表單 —— ACQUA 精靈的答案,事前填好、開跑前寫進 ACQUA。
 
-為什麼要反推
-────────────
-ACQUA 的 DUT & Measurement Wizard 是 Tcl/Tk 寫的,選項內容讀不到 ——
-但那些選項最後都會變成變數,而**每個變數的可能值都寫在
-`TreeItems.ConditionalExecution` 的條件式裡**。
+表單從哪來(依可信度)
+────────────────────
+① **精靈腳本本身**(2026-12-21 起)—— 腳本測項的原始碼存在資料庫裡,
+   HEAD 的精靈多半是 `run_universal_questionnaire_gui(題目 dict…)`,
+   題目、選項、預設、灰掉規則都照抄得到。按 OK 會寫什麼也照抄 HSL。
+   見 acqua/scriptwiz.py。
+
+② **從條件式反推**(scan_variables)—— 只用在讀不到表單的變數上
+   (BGN Wizard 自己畫視窗)。每個變數的可能值寫在
+   `TreeItems.ConditionalExecution` 裡:
 
     <Condition>
-      <Variable>DUT_speakerphone_type</Variable>
+      <Variable>BGNSoftware</Variable>
       <Relation>0</Relation>          ← 0 = 等於
-      <Value>Shared</Value>
+      <Value>HAE</Value>
     </Condition>
 
-把全專案的條件式掃一遍,就能得出:
-    DUT_speakerphone_type 有 Personal / Shared 兩種值,影響 N 個測項
-    DUT_speaker_range_1.5m 是布林(Relation 7 = 為真),影響 M 個測項
-
-這樣網頁上就能自己生出等效的精靈,不必去點 ACQUA 那個視窗。
-
-⚠️ 這是**從資料反推**,不是 ACQUA 官方定義。變數如果從來沒被任何條件式
-   用過,這裡就看不到它 —— 但那種變數本來也不影響要跑哪些測項。
+   ⚠️ 這是推的:選項只看得到條件式提到的值,選項之間的連動也看不到。
+   以前整張表都這樣推,結果 DUT_speakerphone_type 少了 Both,而且表單讓人
+   選出官方精靈不可能產生的組合(Personal + 3.5 m)。
 """
 from __future__ import annotations
 
@@ -34,9 +34,6 @@ _NUMERIC_RELS = {REL_GE, REL_LE, REL_LT, REL_GT}
 
 #: 人能事先設定的關係運算子(等於 / 不等於 / 為真 / 為假)。
 _SETTABLE_RELS = {REL_EQ, REL_NE, REL_IS_TRUE, REL_IS_FALSE}
-
-#: 保留給呼叫端明確指定前綴用;預設不再靠它篩選,見 scan_variables。
-DEFAULT_PREFIXES = ("DUT_", "HRT_", "HRR_", "HHP_", "TEST_", "BGN")
 
 
 def scan_variables(tree_rows, prefixes=None):
@@ -109,29 +106,249 @@ def scan_variables(tree_rows, prefixes=None):
     return out
 
 
-def group_variables(items):
-    """把變數分成幾組,讓精靈畫面有結構,不是一長串。
+# ── 精靈 = 讀得到的腳本(準)+ 條件式反推(補洞)──────────────────────
 
-    分組規則是從命名看出來的(DUT_speaker_range_1.5m、DUT_pickup_range_2.3m …),
-    沒有官方定義,純粹為了好讀。
+def _items_of(frame):
+    """一題 → 表單的變數列(給摘要、讀回、比對用)。"""
+    if frame["type"] == "radio":
+        return [{"name": frame["var"], "kind": "choice",
+                 "values": [o["value"] for o in frame["options"]],
+                 "labels": [o["label"] for o in frame["options"]],
+                 "default": frame["default"]}]
+    return [{"name": o["var"], "kind": "bool", "label": o["label"], "tip": o["tip"],
+             "default": o["default"]} for o in frame["options"]]
+
+
+def build_wizard(tree_rows, scripts=None, scopes_cfg=None):
+    """這個專案的「DUT 屬性」表單。回 (groups, scopes)。
+
+    tree_rows   整棵樹(要有 idTreeItem / Title / LeftNode / ConditionalExecution)
+    scripts     scriptwiz.pick_sources 的結果 {row_id: {"file", "source"}}
+    scopes_cfg  config 的 wizard_scopes {精靈標題: [變數前綴]} —— **只給讀不到
+                表單的精靈用**(BGN Wizard 是自己畫的視窗)
+
+    groups 照樹狀順序:
+      {"title": 題目, "wizard": 精靈的測項標題, "exact": True,
+       "frame": scriptwiz 的那一題, "items": [...], "constants": {...}(只在第一題)}
+      {"title": 精靈標題 / 其他, "wizard": ..., "exact": False, "items": [...]}
+          ← 腳本讀不到時,從條件式反推(scan_variables)的變數
+    scopes = {精靈的測項標題: [它管的變數名]}(按測項列上的「⋯」時只顯示這些)
     """
-    groups = [
-        ("量測範圍", lambda n: n in ("DUT_speakerphone_type",)),
-        ("連接方式", lambda n: "connection" in n),
-        ("收音距離", lambda n: "pickup_range" in n),
-        ("播放距離", lambda n: "speaker_range" in n),
-        ("DUT 特性", lambda n: n.startswith("DUT_")),
-        ("背景噪音 BGN", lambda n: n.startswith("BGN")),
-        ("可用硬體", lambda n: n.startswith(("HRT_", "HRR_", "HHP_"))),
-    ]
-    out, taken = [], set()
-    for title, pred in groups:
-        picked = [x for x in items if x["name"] not in taken and pred(x["name"])]
-        for x in picked:
-            taken.add(x["name"])
+    from .scriptwiz import parse_wizard, frame_vars
+    rows = sorted(tree_rows or [], key=lambda r: r.get("LeftNode") or 0)
+    groups, scopes, covered, seen = [], {}, set(), set()
+    for r in rows:
+        rid = int(r["idTreeItem"])
+        src = (scripts or {}).get(rid)
+        w = parse_wizard(src["source"]) if src else None
+        if not w:
+            continue
+        title = (r.get("Title") or "").strip()
+        first = True
+        for f in w["frames"]:
+            key = (f["title"], tuple(frame_vars(f)))
+            if key in seen:                       # 同一支精靈放在好幾個資料夾
+                continue
+            seen.add(key)
+            g = {"title": f["title"], "wizard": title, "exact": True,
+                 "frame": f, "items": _items_of(f)}
+            if first and w["constants"]:
+                g["constants"] = dict(w["constants"])
+            first = False
+            groups.append(g)
+            covered.update(frame_vars(f))
+            scopes.setdefault(title, []).extend(frame_vars(f))
+        covered.update(w["constants"])
+
+    rest = [x for x in scan_variables(rows) if x["name"] not in covered]
+    for title, prefixes in (scopes_cfg or {}).items():
+        if title.startswith("_") or title in scopes or not isinstance(prefixes, list):
+            continue
+        picked = [x for x in rest if x["name"].startswith(tuple(prefixes))]
         if picked:
-            out.append({"title": title, "items": picked})
-    rest = [x for x in items if x["name"] not in taken]
+            groups.append({"title": title, "wizard": title, "exact": False, "items": picked})
+            scopes[title] = [x["name"] for x in picked]
+            rest = [x for x in rest if x not in picked]
     if rest:
-        out.append({"title": "其他", "items": rest})
+        groups.append({"title": "Other variables the item conditions use",
+                       "wizard": None, "exact": False, "items": rest})
+    return groups, scopes
+
+
+def wizard_items(groups):
+    return [it for g in groups or [] for it in g.get("items") or []]
+
+
+def _frames(groups):
+    return [g["frame"] for g in groups or [] if g.get("exact") and g.get("frame")]
+
+
+def _constants(groups):
+    out = {}
+    for g in groups or []:
+        out.update(g.get("constants") or {})
+    return out
+
+
+# ── 計畫的 DUT 屬性 → ACQUA 變數 ─────────────────────────────
+#
+# 計畫存的是「精靈表單上填了什麼」。開跑前要把它變成 ACQUA 裡的變數,
+# 而且**要跟按下官方精靈的 OK 一模一樣** —— 不然沒填的那幾個會沿用上一台
+# 受測物留下的值,ACQUA 不會報錯。
+#
+#   讀得到表單的精靈(exact)   照 HSL 的規則算(scriptwiz.resolve):
+#                               單選一定有值、勾選每格都寫、灰掉的整題刪掉、
+#                               灰掉的單一選項回預設;再加上精靈固定會寫的值
+#   讀不到表單的(反推的)     有填的照寫;勾選框沒勾寫 False(不存在的話
+#                               ACQUA 會停下來問);選項沒選、ACQUA 有值 → 沿用
+#                               並講出來;ACQUA 也沒有 → 不寫,開跑前的檢查
+#                               會把要用到它的測項排除
+#   量測產生的變數(MEASURED)  反推的那一類一律不碰。讀得到表單的照官方精靈
+#                               (它也是直接蓋掉)
+#   表單以外的(「其他變數」)  照寫
+
+USER_DEFINED = 2        # EVariableState.USER_DEFINED,避免循環 import 在這裡寫死值
+MEASURED = 1
+
+
+def _truthy(v):
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() not in ("", "0", "false", "no", "off", "none")
+
+
+def norm_value(v):
+    """比對用的正規化:讀回來的型別不一定跟寫進去的一樣(COM 會轉)。"""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return ("%g" % v)
+    s = str(v).strip()
+    try:
+        return "%g" % float(s)
+    except ValueError:
+        low = s.lower()
+        return low if low in ("true", "false") else s
+
+
+def dut_writes(values, groups, current):
+    """算出開跑前要對 ACQUA 做什麼。
+
+    values   計畫的 DUT 屬性 {name: value}
+    groups   build_wizard 的結果
+    current  ACQUA 目前的變數 [{name, value, state}]
+
+    回 (writes, deletes, notes):writes = {name: value} 要寫的;deletes = 要刪的
+    (只列 ACQUA 裡真的有的);notes = 給人看的說明。
+    """
+    from .scriptwiz import resolve
+    values = {k: v for k, v in (values or {}).items() if k and not k.startswith("_")}
+    cur = {c["name"]: c for c in (current or [])}
+    frames = _frames(groups)
+    exact = {v for f in frames for v in ([f["var"]] if f["type"] == "radio"
+                                         else [o["var"] for o in f["options"]])}
+    r = resolve(frames, values)
+    writes = dict(r["values"])
+    writes.update(_constants(groups))
+    deletes = [v for v in r["deleted"] if v in cur]
+    notes = []
+    for f in frames:
+        if f["type"] == "radio" and f["var"] not in values and f["title"] not in r["grayed"]:
+            notes.append("%s:計畫沒選 → 用精靈的預設 %r(跟第一次開精靈一樣)"
+                         % (f["var"], f["default"]))
+    for name, was, now, why in r["changed"]:
+        notes.append("%s:%s → %s(%s,官方精靈也會這樣)"
+                     % (name, was, "刪掉" if now is None else repr(now), why))
+
+    known = {it["name"]: it for g in groups or [] if not g.get("exact")
+             for it in g.get("items") or []}
+    for k, v in values.items():
+        if k not in exact:
+            writes[k] = v
+    for name, it in known.items():
+        if name in values or name in exact:
+            continue
+        c = cur.get(name)
+        if c is not None and int(c.get("state") or 0) == MEASURED:
+            continue
+        if it["kind"] == "bool":
+            if c is None:
+                writes[name] = False             # 不存在 → ACQUA 會停下來問
+            elif _truthy(c.get("value")):
+                writes[name] = False
+                notes.append("%s:計畫沒勾 → 改成 False(ACQUA 原本是 %r)"
+                             % (name, c.get("value")))
+        elif c is not None:
+            notes.append("%s:計畫沒指定,沿用 ACQUA 目前的值 %r" % (name, c.get("value")))
+    return writes, deletes, notes
+
+
+def effective_vars(values, groups, current=None):
+    """照這組 DUT 屬性開跑時,ACQUA 會有哪些變數(預測用,不碰 ACQUA)。"""
+    writes, _deletes, _ = dut_writes(values, groups, current or [])
+    from .scriptwiz import resolve
+    gone = set(resolve(_frames(groups), values or {})["deleted"])
+    out = {c["name"]: c.get("value") for c in (current or []) if c["name"] not in gone}
+    out.update(writes)
+    return out
+
+
+def settable_names(groups):
+    return {it["name"] for it in wizard_items(groups)}
+
+
+def dut_mismatches(writes, readback, deletes=()):
+    """寫完讀回來比對。回 [(name, 想要的, 讀到的)];空 = 全部照辦了。"""
+    got = {r["name"]: r.get("value") for r in (readback or [])}
+    bad = []
+    for name, want in (writes or {}).items():
+        if name not in got:
+            bad.append((name, want, None))
+        elif norm_value(got[name]) != norm_value(want):
+            bad.append((name, want, got[name]))
+    for name in deletes or ():
+        if name in got:
+            bad.append((name, "(deleted)", got[name]))
+    return bad
+
+
+def plan_dut_report(tree_rows, items, variables, scripts=None, scopes_cfg=None):
+    """計畫編輯器要的東西:表單 + 照這組 DUT 屬性開跑時哪幾筆不會跑、為什麼。
+
+    回 {"groups", "scopes",
+        "not_for_dut": [{index, row_id, title, why}]   開跑時不送
+        "defaults":    [{var, value}]                  單選題計畫沒選 → 用精靈預設
+        "numbers":     {row_id: SMD 編號}}
+
+    跟開跑時同一套規則(condeval.run_check),差別只在變數的來源:這裡用
+    「照 HSL 規則算出來的值」,開跑時用寫進 ACQUA 之後讀回來的值。
+    """
+    from .condeval import run_check
+    rows = []
+    for r in tree_rows or []:
+        r = dict(r)
+        r["ConditionalExecution"] = (str(r["ConditionalExecution"])
+                                     if r.get("ConditionalExecution") else "")
+        rows.append(r)
+    groups, scopes = build_wizard(rows, scripts, scopes_cfg)
+    out = {"groups": groups, "scopes": scopes, "not_for_dut": [], "defaults": [],
+           "numbers": {int(r["idTreeItem"]): int(r["Number"]) for r in rows
+                       if r.get("Number") is not None}}
+    values = variables or {}
+    from .scriptwiz import resolve
+    grayed = set(resolve(_frames(groups), values)["grayed"])
+    out["defaults"] = [{"var": f["var"], "value": f["default"]} for f in _frames(groups)
+                       if f["type"] == "radio" and f["var"] not in values
+                       and f["title"] not in grayed]
+    if not groups:
+        return out
+    index = {}
+    for i, it in enumerate(items or []):
+        try:
+            index.setdefault(int(it.get("row_id")), i)
+        except (TypeError, ValueError):
+            continue
+    chk = run_check(rows, list(index), effective_vars(values, groups),
+                    settable=settable_names(groups))
+    out["not_for_dut"] = [dict(x, index=index[x["row_id"]]) for x in chk["excluded"]]
     return out

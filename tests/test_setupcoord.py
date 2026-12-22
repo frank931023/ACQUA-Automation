@@ -18,8 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from acqua.crane import MockCrane                                      # noqa: E402
-from acqua.setupcoord import (SetupCoordinator, switch_allowed,         # noqa: E402
-                              switches_for_run)
+from acqua.setupcoord import SetupCoordinator, switches_for_run       # noqa: E402
 from acqua.state import SharedState                                    # noqa: E402
 from acqua import testplans                                            # noqa: E402
 from acqua.testplans import carry_switches, switches_of                 # noqa: E402
@@ -66,17 +65,6 @@ def test_old_plan_level_setup_is_dropped(tmp_path):
     store = testplans.TestPlans(str(tmp_path))
     d = store.save(title="p", items=items("f1"), setup={"setup_id": "local-1"})
     assert "setup" not in store.load(d["id"])
-
-
-# ── 只能放在資料夾邊界 ──────────────────────────────
-
-def test_switch_only_at_a_folder_boundary():
-    its = items("rec", "rec", "other", "")
-    assert switch_allowed(its, 0)
-    assert not switch_allowed(its, 1)       # 錄音 -> 分析中間
-    assert switch_allowed(its, 2)
-    assert switch_allowed(its, 3)           # 舊計畫沒有 path:無從判斷,允許
-    assert not switch_allowed(its, 9)
 
 
 # ── 對回這一輪的 row_id ─────────────────────────────

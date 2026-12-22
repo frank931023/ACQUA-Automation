@@ -983,8 +983,8 @@ int main() {
 - [ ] 事件確實會進來(`OnProgress` 有印出東西)
 - [ ] ByRef 的 `UserReaction` / `Continue` 回傳機制
 - [ ] ⭐ **DBMask 的 `SMD.ID` 是否等於 `StartSingleMeasurement(SMDRowID)` 要的 RowID**
-- [ ] `MeasurementEngine.UsedVariables` vs `ResultVariables` —— 條件執行到底讀哪一組
-- [ ] `IVariables.Add()` 後設 `.Name` 是否需要 `Save()` 才生效
+- [x] `MeasurementEngine.UsedVariables` vs `ResultVariables` —— 條件執行讀 **UsedVariables**(2026-12-20:寫進 UsedVariables 之後,逐項送的條件判斷跟著變)
+- [x] `IVariables.Add()` 後設 `.Name` + `Save()` 生效,讀得回來;`Delete(Index)` 可刪
 - [ ] `OnFinishedMeasurements` 的 `ResultOverview` 結構
 - [ ] 17 個需要外部參考檔(`.dat`/`.fft`)的測項,檔案是否存在
 
@@ -1036,6 +1036,41 @@ project.MeasurementEngine.HardwareConfig.Settings
 實作在 `acqua/labcore.py`,`labcore.mismatch()` 可以算出這種不一致。
 
 ---
+
+## 11c. 設定(MMD 設置面板那些)用 COM 能做到哪裡(2026-12-22 實測)
+
+ACQUA 的「MMD 設置」面板每一類(測試 / 報告 / 圖表 / 硬體配置 / MFE IV–XI / HHP / HIB)
+在 COM 上都是同一個介面 `ISettings`,掛在 `IProjectSelected.MeasurementEngine` 底下:
+
+```
+MeasurementEngine.Measurement.Settings      測試設置
+                 .Report.Settings           報告設置
+                 .Diagram.Settings          圖表設置
+                 .HardwareConfig.Settings   硬體配置設置
+                 .Mfe4 / Mfe6 / … / Mfe81 / HHP / HIB / Hpo .Settings
+ISettings:Count、Names(i)(從 1 起算)、ActiveSetting(讀 / 寫)、Values(Name)、
+          SaveDates(i)、Comments(i)、UsedInStandard(Name)、Delete、Rename、
+          EditActive / EditStored / ViewStored / Organize(這幾個會開視窗)
+```
+
+| 想做的事 | 做得到嗎 | 實測 |
+|---|---|---|
+| 列出每一類有哪些已存的設定(= 面板的下拉選單) | ✅ COM | SP2:圖表 `_Previous`、`ACQUAViewerDiagram`、`STD:Teams_diagram_setting`;硬體配置 12 組 |
+| 哪個資料夾指定了哪個設定(面板上顯示的那個) | ✅ SQL | `acqua.MMDSettings`(rMMDItem, rMMDSettingType → `TMMDSettingTypes`, Title)。Teams 只有 6 個資料夾指定了圖表設定,其他都是 (Global Setting) |
+| 切換「全域」使用中的設定 | ✅ COM | `Diagram.Settings.ActiveSetting = "STD:Teams_diagram_setting"` 讀回一致 |
+| **改某個資料夾用哪個設定** | ❌ | Acqua3(17 個型別)、MeasurementEngine 全部子物件、ACQUA 內部腳本 API(`ACQUALyzerScripting.tlb`:Project / SubProject / Smd 只有唯讀屬性)都沒有對 MMD 指派設定的呼叫。只能在 ACQUA 裡改,或直接寫資料庫(不建議) |
+
+⚠️ `ActiveSetting` 寫得進去但**回不到「沒有使用中的設定」**:原本讀到 `''`,改成具名設定後,
+寫回 `''`、呼叫 `RestoreManualSetting()` 都不會變回去。
+
+實務上的意思:我們送測項時 `UseMMDSettings = True`,所以資料夾自己指定的設定優先;
+指定成 (Global Setting) 的資料夾,用的就是全域使用中的那組 —— 那一組 COM 改得到。
+
+✅ **硬體配置實測(2026-12-22,SP2)**:`HardwareConfig.Settings.ActiveSetting = 名稱`
+< 1 秒、讀回一致;labCORE `AudioWiring.ActiveConnections` **立刻**跟著變(7 → 6 → 5 條),
+切回原本那組接線完全相同;量測中訊號也真的走新設定的通道。服務用它做「以 MMD 為單位
+選硬體設定」:跨進資料夾的第一筆之前切整體那一組(README「以 MMD 為單位選硬體設定」、
+`acqua/hwplan.py`)。`Names()` 的清單裡第一個是空字串(沒存名的那一組),選單裡不列。
 
 ## 11. ⭐ CHM 之外的三條路(2026-08-10 新增)
 
@@ -1138,7 +1173,14 @@ project.StartMeasurements(True, mo.Title, "")   # ACQUA 依條件自動篩選
 `DUT_speakerphone_type`、`DUT_connection_type`、`DUT_is_deskphone`、
 `DUT_premium_reqs`、`DUT_pickup_range_*`、`DUT_stereo_calling`…
 
-> ⚠️ `MeasurementEngine` 另有 `ResultVariables`。條件執行到底讀哪一組,**待實測確認**。
+> ✅ 2026-12-20 實測(MS Teams SP3):
+> - 條件執行讀的是 **`UsedVariables`**(存在 `%TEMP%/AcquaTmp/UsedVars.ini`)。
+> - **`StartSingleMeasurement` 逐項送也會評估條件**(連同上層 MMD)。條件說不跑 →
+>   對話框「No measurements started because no relevant condition evaluated True.」;
+>   條件用到的變數不存在 → 對話框「执行条件 … Variable "HRT_available" does not exist」
+>   (忽略并继续 / 跳过该测试 / 取消所有)。兩個都會停住等人。
+> - 所以逐項模式也要先把變數寫好 —— 自動化的做法見 README「DUT 屬性」與 SOP「開跑前」。
+> - `IVariables` 的方法:`Item(Index)`、`Count`、`Add()`、`Delete(Index)`、`Exists(Name)`、`Save()`、`Filename`。
 
 ### 11.3 `RunScript` —— 從 COM 執行 ACQUA 內部 Python
 
@@ -1184,8 +1226,12 @@ dut_meas_wizard.py             12.6 KB     ← 實際的 Python 程式
 
 > ⭐ **這就是 HEAD 官方版的「勾選要跑哪些測項」** —— 跟 §11.2 的 `conditional` 模式是同一件事。
 >
-> ⚠️ 但這支腳本**目前跑不起來** —— 它 `from HSL import ...`,而 `HSL` 模組整台機器上都找不到。
-> 應該隨完整測試套件提供,**目前拿到的只是片段**。
+> ✅ **(2026-12-21 更正)HSL 就在資料庫裡** —— `acqua.Files` 的 `HSL_4.2.1.zip`(檔案型別
+> FT_AdditionalProject),每個專案一份。每個腳本 SMD 的 `.py` 也在:
+> `SMDs.rFileCollection → FileCollectionLists → Files → BinData`(BinData 是單檔 zip)。
+> 自動化就是靠這個讀出精靈的題目、照抄 `HSL/HelperTools/UniversalQuestionnaire.py`
+> 按 OK 之後寫 / 刪變數的規則,也用原始碼判斷每個腳本測項會不會開視窗
+> —— 見 `acqua/scriptwiz.py` 與 README「DUT 屬性」。
 >
 > 🔍 腳本內容出現 `EMTR`、`Teams client`、`SRW`、personal/shared space speakerphone
 > —— 這是 **Microsoft Teams 周邊裝置認證**的測試規範。

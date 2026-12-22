@@ -68,7 +68,7 @@ copy config.example.json config.json
 
 `config.json` 已在 `.gitignore` 裡,**不會進版控**。
 
-`config.json` 是**行為設定**(哪些視窗自動關、哪些測項需人工、逾時多久),
+`config.json` 是**行為設定**(ACQUA 的視窗怎麼處理、哪些測項需人工、逾時多久),
 每台機器都一樣,複製過來通常**不用改**。這台機器專屬的東西改在 `.env`(見第 8 節):
 
 | `.env` | 說明 |
@@ -157,15 +157,29 @@ EMEResult:
 ### 5.3 跑檢查程式
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt   # 只要一次(pytest)
+.\.venv\Scripts\python.exe -m pytest tests -q
 .\.venv\Scripts\python.exe tools\check_context.py
 .\.venv\Scripts\python.exe tools\check_ui.py
-.\.venv\Scripts\python.exe tools\test_setupflow.py
 ```
 
-三支都應該印「結論:全部通過」,而且都不需要 ACQUA。前兩支抓「按鈕沒接
-handler」「fetch 打到不存在的路由」「新增狀態欄位忘了決定它屬於哪個專案」
-這類**頁面照樣載入、但按下去才炸**的問題;第三支用模擬後端把擺位流程
-(讀標籤、資料夾繼承、移動、警告活到最後)實際跑一遍。
+都不需要 ACQUA。pytest 測擺位協調、MCC 橋接、視窗規則、DUT 屬性與開跑前的條件檢查;後兩支印「結論:全部通過」,
+抓「按鈕沒接 handler」「fetch 打到不存在的路由」「新增狀態欄位忘了決定它屬於哪個專案」
+這類**頁面照樣載入、但按下去才炸**的問題。
+
+### 5.3a SOP 實測(會真的跑 3 筆量測)
+
+開好專案與 DUT 之後:
+
+```powershell
+.\.venv\Scripts\python.exe tools\test_sop.py
+```
+
+從目前專案第一個可自動執行的資料夾挑 3 筆真的跑,檢查流程本身:每筆恰好一筆結果、
+沒有逾時、沒有自己把量測取消、我們的判定 = 資料庫的判定、跑完沒有殘留視窗、
+產得出 Word 報告(會叫起 Word,要一兩分鐘;`--no-report` 略過)。
+新機器、換 ACQUA 版本、換介面語言時**一定要跑** —— 視窗的按鈕字、出現時機都可能不一樣。
+最後列出的「量測時硬體條件不對」是現場(供電、USB 裝置)要處理的,不是程式錯。
 
 ### 5.3b 非阻塞實測(會真的跑一次量測)
 
@@ -207,17 +221,14 @@ handler」「fetch 打到不存在的路由」「新增狀態欄位忘了決定�
 
 ### 5.5 擺位與機構
 
-擺位存在 `setups/*.json`,跟著專案資料夾走。測項要哪個擺位由 ACQUA 裡的
-`Setup` 標籤決定(見 `README.md`「擺位對不上時」)。新機器上:
+擺位只存在 MCC,這裡不存。測項要哪個擺位由**計畫上的切換點**決定(在計畫詳細頁編輯,
+見 `README.md`「擺位」)。新機器上:
 
 1. `.env` 填 `ACQUA_SETUP_CONTROLLER=http://<MCC 那台的區網 IP>:5001`;留空就是模擬機構。
    MCC 有設 `API_TOKEN` 的話,`ACQUA_SETUP_CONTROLLER_TOKEN` 填同一個值。
-   換擺位時會把「擺位名稱 + 每台 Pi 的目標」整組送過去,MCC 要先實作
-   `docs/MCC_MOTION_API.md`;在那之前可以用 `tools\fake_mcc.py` 當 MCC 測整條路
-2. 看一個專案的標籤狀況:`tools\setup_inventory.py --project "專案標題"`
-3. 要讓「直接在 ACQUA 按執行」也會移機構:把 `acqua_scripts/HOOK_setup_bridge.py`
-   貼進該專案的 `before_each_measurement.py`(見 `acqua_scripts/README.md`),
-   檔頭的 `SERVICE` 指向本服務
+   換擺位時只送 `{setup_id}`,MCC 要先實作 `docs/MCC_MOTION_API.md`;
+   在那之前可以用 `tools\fake_mcc.py` 當 MCC 測整條路
+2. 直接在 ACQUA 按執行**不會**換擺位(舊的 ACQUA 掛鉤已拿掉),要從網頁開跑
 
 ---
 
@@ -244,7 +255,7 @@ handler」「fetch 打到不存在的路由」「新增狀態欄位忘了決定�
 | 檔案 | 要不要帶 |
 |---|---|
 | `../Acqua3COM.chm` | 不用 —— 2012 年版已過時,而且程式不讀它 |
-| `../SMD/` | 不用 —— 官方精靈,程式不讀它(同樣的東西也存在資料庫裡) |
+| `../SMD/` | 不用 —— 官方精靈的副本。程式直接從資料庫讀腳本(`acqua/scriptwiz.py`) |
 | `../Example Applications/` | 不用 —— 原廠 VB 範例,純參考 |
 
 **程式碼對這些是零相依**,只有註解裡提到而已。
@@ -259,7 +270,7 @@ copy .env.example .env
 
 `.env` 只放「換一台機器就要改」的東西:後端、SQL Server 與資料庫、帳密、
 網頁位址與 port、報告暫存資料夾、**天車控制中心位址**(`ACQUA_SETUP_CONTROLLER`)。
-對應表在 `acqua/env.py` 的 `MAPPING`。行為設定(哪些視窗自動關、哪些測項
+對應表在 `acqua/env.py` 的 `MAPPING`。行為設定(ACQUA 的視窗怎麼處理、哪些測項
 需人工、逾時)留在 `config.json`。
 
 優先權:真正的環境變數 > `.env` > `config.json`。沒有 `.env` 也能跑,

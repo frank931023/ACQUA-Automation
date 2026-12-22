@@ -58,21 +58,17 @@ class RunLog:
             "done": [],
         })
 
-    def record(self, row_id, title, status_name, passed, retries=0,
-               code=None, path="", setup_warn=""):
-        """每完成一筆就寫一次 —— 這樣任何時間點斷掉都知道跑到哪。"""
+    def record(self, rec):
+        """每完成一筆就寫一次 —— 這樣任何時間點斷掉都知道跑到哪。
+
+        rec 就是 SharedState.add_result 回傳的那一筆,原樣存下來:
+        畫面、CSV、這份紀錄看到的是同一份欄位(含 setup_warn / hw_warn / source),
+        以後結果多一個欄位不用三個地方各抄一次。
+        """
         d = self.load() or {}
         if not d:
             return
-        d["done"].append({
-            "row_id": int(row_id), "title": title,
-            "status": status_name,
-            "code": (int(code) if code is not None else None),
-            "path": path or "",
-            "setup_warn": setup_warn or "",     # 擺位未套用(計畫書防線 ⑤)
-            "passed": bool(passed),
-            "retries": retries, "ts": time.time(),
-        })
+        d["done"].append(dict(rec, row_id=int(rec["row_id"]), ts=time.time()))
         d["updated_at"] = time.time()
         self._write(d)
 

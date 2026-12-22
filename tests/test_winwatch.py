@@ -1,0 +1,184 @@
+"""視窗監看器:規則怎麼對、按鈕怎麼找、按不到時怎麼辦(不用 ACQUA)。
+
+    python -m pytest tests -q
+
+Win32 的部分(列視窗、列子控制項、送訊息)用 monkeypatch 換掉,
+測的是 acqua/winwatch.py 本身的決策,不是另寫一份規則來比對。
+"""
+import io
+import json
+import os
+
+import pytest
+
+from acqua import winwatch as w
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _rules_from(name):
+    with io.open(os.path.join(ROOT, name), encoding="utf-8") as fh:
+        return json.load(fh)["blocking_windows"]
+
+
+@pytest.fixture(params=["DEFAULT_RULES", "config.example.json"])
+def rules(request):
+    """內建規則與範本設定要給出同樣的決策 —— 兩份走鐘就是在製造兩種行為。"""
+    return w.DEFAULT_RULES if request.param == "DEFAULT_RULES" else _rules_from(request.param)
+
+
+def _action(rules, cls, title="x"):
+    r = w.match_rule({"cls": cls, "title": title}, rules)
+    return r and r["action"]
+
+
+def test_prompt_before_measuring_is_confirmed_not_closed(rules):
+    # 關掉 TfrmDocViewer = ACQUA 取消這筆量測(2026-12-19 實測)
+    r = w.match_rule({"cls": "TfrmDocViewer", "title": "7.1.1 Send path - delay"}, rules)
+    assert r["action"] == "click"
+    assert "OK" in r["button"]
+
+
+def test_result_view_is_closed(rules):
+    assert _action(rules, "TfrmResultView", "测试结果") == "close"
+
+
+def test_dialogs_and_wizards_go_to_a_human(rules):
+    assert _action(rules, "#32770", "错误") == "ask"
+    assert _action(rules, "TkTopLevel", "DUT & Measurement Wizard") == "ask"
+
+
+def test_condition_refusal_is_confirmed_other_dialogs_are_asked(rules):
+    # 逐項送時 ACQUA 也評估條件;條件說不跑就開這個框(2026-12-20 實測)
+    refused = {"cls": "#32770", "title": "错误", "hwnd": 0,
+               "message": "No measurements started because no relevant condition "
+                          "evaluated True."}
+    r = w.match_rule(refused, rules)
+    assert r["action"] == "click" and "确定" in r["button"]
+    other = {"cls": "#32770", "title": "错误", "hwnd": 0, "message": "Access violation"}
+    assert w.match_rule(other, rules)["action"] == "ask"
+    # 變數不存在的那個框要人決定(開跑前的檢查本來就該擋掉它)
+    missing = {"cls": "#32770", "title": "执行条件", "hwnd": 0,
+               "message": 'Variable "HRT_available" does not exist.'}
+    assert w.match_rule(missing, rules)["action"] == "ask"
+
+
+def test_message_is_only_read_when_a_rule_needs_it(monkeypatch):
+    reads = []
+    monkeypatch.setattr(w, "dialog_message", lambda h: reads.append(h) or "")
+    w.match_rule({"cls": "TfrmDocViewer", "title": "x", "hwnd": 5}, w.DEFAULT_RULES)
+    assert reads == []
+    w.match_rule({"cls": "#32770", "title": "x", "hwnd": 6}, w.DEFAULT_RULES)
+    assert reads == [6]
+
+
+def test_unknown_acqua_form_is_asked_not_ignored(rules):
+    # 沒規則的視窗以前會讓那一筆安靜地卡到逾時
+    assert _action(rules, "TfrmSomethingNew") == "ask"
+
+
+def test_main_windows_are_never_touched():
+    for cls in ("TFormApplicationMain", "TfrmMarkAnalyzer", "TfrmMeasState"):
+        assert cls in w.NEVER_CLOSE
+
+
+# ── 按鈕 ────────────────────────────────────────────
+def _controls(monkeypatch, controls, clicked):
+    monkeypatch.setattr(w, "_WIN32", True)
+    monkeypatch.setattr(w, "dialog_controls", lambda _h: controls)
+
+    class _G:
+        @staticmethod
+        def SendMessage(h, *_a):
+            clicked.append(h)
+
+    class _C:
+        BM_CLICK = 0xF5
+
+    monkeypatch.setattr(w, "win32gui", _G, raising=False)
+    monkeypatch.setattr(w, "win32con", _C, raising=False)
+
+
+def test_delphi_buttons_are_found_and_clicked(monkeypatch):
+    clicked = []
+    _controls(monkeypatch, [
+        {"hwnd": 1, "cls": "TButton", "text": "Cancel"},
+        {"hwnd": 2, "cls": "TButton", "text": "OK"},
+        {"hwnd": 3, "cls": "TRichEdit", "text": "Delay measurement."},
+    ], clicked)
+    assert w.dialog_buttons(0) == ["Cancel", "OK"]
+    assert w.dialog_message(0) == "Delay measurement."
+    assert w.click_button(0, ["OK", "确定"]) is True
+    assert clicked == [2]
+
+
+def test_candidates_are_tried_in_order_and_accelerators_ignored(monkeypatch):
+    clicked = []
+    _controls(monkeypatch, [{"hwnd": 7, "cls": "Button", "text": "&确定"}], clicked)
+    assert w.click_button(0, ["OK", "确定"]) is True
+    assert clicked == [7]
+
+
+def test_no_matching_button_clicks_nothing(monkeypatch):
+    clicked = []
+    _controls(monkeypatch, [{"hwnd": 1, "cls": "TButton", "text": "Cancel"}], clicked)
+    assert w.click_button(0, ["OK"]) is False
+    assert clicked == []
+
+
+# ── 掃描:按不到就改成問人,而且看得到所有在等的視窗 ─────────────
+def _watcher(monkeypatch, windows, click_ok):
+    monkeypatch.setattr(w, "list_windows", lambda _p=None: list(windows))
+    monkeypatch.setattr(w, "dialog_buttons", lambda _h: [])
+    monkeypatch.setattr(w, "dialog_message", lambda _h: "")
+    monkeypatch.setattr(w, "click_button", lambda _h, _t: click_ok)
+    changes = []
+    ww = w.WindowWatcher(on_change=changes.append, restrict_to_acqua=False)
+    return ww, changes
+
+
+def test_click_that_cannot_find_its_button_escalates_to_ask(monkeypatch):
+    win = {"hwnd": 10, "pid": 1, "cls": "TfrmDocViewer", "title": "note"}
+    ww, changes = _watcher(monkeypatch, [win], click_ok=False)
+    ww._scan()
+    assert not ww.pending                       # 先重試:子控制項可能還沒建好
+    ww.CLICK_RETRY_SEC = 0
+    ww._scan()
+    assert 10 in ww.pending                     # 過了重試時間 → 問人,不卡到逾時
+    assert changes and changes[-1][0]["hwnd"] == 10
+
+
+def test_click_that_works_is_not_asked(monkeypatch):
+    win = {"hwnd": 11, "pid": 1, "cls": "TfrmDocViewer", "title": "note"}
+    ww, changes = _watcher(monkeypatch, [win], click_ok=True)
+    ww._scan()
+    ww._scan()
+    assert not ww.pending and not changes
+
+
+def test_reused_window_is_handled_again_after_it_was_hidden(monkeypatch):
+    # Delphi 的表單關掉只是隱藏,下一筆用同一個 hwnd 再顯示(2026-12-19 實測)
+    win = {"hwnd": 30, "pid": 1, "cls": "TfrmResultView", "title": "测试结果"}
+    wins = [win]
+    ww, _ = _watcher(monkeypatch, wins, click_ok=True)
+    ww.dry_run = True
+    ww._scan()
+    ww._scan()                                  # 還開著:不重複關
+    assert len(ww.closed) == 1
+    wins.clear()
+    ww._scan()                                  # 被隱藏了
+    wins.append(win)
+    ww._scan()                                  # 同一個 hwnd 又出現 → 要再關一次
+    assert len(ww.closed) == 2
+
+
+def test_several_waiting_windows_are_all_reported_oldest_first(monkeypatch):
+    wins = [{"hwnd": 20, "pid": 1, "cls": "#32770", "title": "错误"}]
+    ww, changes = _watcher(monkeypatch, wins, click_ok=True)
+    ww._scan()
+    wins.append({"hwnd": 21, "pid": 1, "cls": "TkTopLevel", "title": "BGN Wizard"})
+    ww._scan()
+    assert [x["hwnd"] for x in changes[-1]] == [20, 21]
+    wins.pop(0)                                 # 錯誤對話框被別人關掉
+    ww._scan()
+    assert [x["hwnd"] for x in changes[-1]] == [21]

@@ -132,16 +132,69 @@
   .det div { font-size:11px; padding:2px 0; }
   .det small { color:var(--muted); }
 
-  /* 切換點:「從這一筆開始是擺位 Y」。放在兩筆之間,只能在資料夾的邊界上 */
+  /* 測項列:SMD 編號 · 名稱 · 標籤 · #row_id · [⇄ setup]。資料夾只在換資料夾時印一次 */
+  /* 資料夾(MMD)標題列右邊:這個資料夾用哪組硬體設定 */
+  .det .dfold { display:flex; align-items:center; gap:8px; }
+  .det .dfold .fp { flex:1; min-width:0; }
+  .det .dfold .hw { flex:none; font-size:10px; padding:1px 7px; border-radius:7px; white-space:nowrap;
+                    border:1px solid var(--line); background:var(--panel); color:var(--muted); cursor:pointer; }
+  .det .dfold .hw.set { color:var(--brand); border-color:var(--brand); background:var(--brand-soft); }
+  .det .dfold .hw.inh { border-style:dashed; }
+  .det .dfold .hw.own { color:var(--warn); border-color:var(--warn); cursor:default; }
+  .det .dfold .hw.bad { color:var(--fail); border-color:var(--fail); }
+  .det .dfold .hw button { border:none; background:none; color:inherit; padding:0 0 0 4px; font-size:10px; cursor:pointer; }
+  .det .dfold select { font-size:10px; padding:1px 4px; max-width:200px; }
+  .det .dfold { font-size:10px; color:var(--muted); padding:8px 0 2px;
+                border-bottom:1px dashed var(--line); margin-bottom:2px; }
+  .det .ditem { display:flex; align-items:center; gap:8px; padding:3px 4px; border-radius:5px; }
+  .det .ditem:hover { background:#7f8faa14; }
+  .det .ditem .no { flex:none; min-width:34px; text-align:right; color:var(--muted);
+                    font-family:Consolas,monospace; font-variant-numeric:tabular-nums; }
+  .det .ditem .t { flex:1; min-width:0; }
+  /* 切換點標在那一筆上:「↓ 擺位名」= 從這筆開始往下都用它;管到的範圍左邊一條色帶 */
+  .det .ditem.swon { box-shadow:inset 3px 0 0 var(--brand); }
+  .det .ditem .swchip { flex:none; display:inline-flex; align-items:center; gap:4px; font-size:11px;
+                        padding:1px 4px 1px 8px; border-radius:7px; background:var(--brand-soft);
+                        color:var(--brand); border:1px solid var(--brand); white-space:nowrap; }
+  .det .ditem .swchip.bad { color:var(--fail); border-color:var(--fail); background:#f8514912; }
+  .det .ditem .swchip button { border:none; background:none; color:inherit; padding:0 3px;
+                               font-size:11px; cursor:pointer; }
+  .det .ditem select { font-size:11px; padding:1px 4px; max-width:220px; }
+  .det .ditem .swb { flex:none; font-size:10px; padding:1px 7px; opacity:.3;
+                     transition:opacity .12s; }
+  .det .ditem:hover .swb, .det .ditem .swb:focus { opacity:1; }
+  .det .ditem.out .t { color:var(--muted); text-decoration:line-through; }
+  .dfind { display:flex; gap:8px; align-items:center; margin-top:8px; }
+  .dfind input { flex:1; font-size:12px; padding:5px 9px; }
+  .dfind small { color:var(--muted); white-space:nowrap; }
+
+  /* 切換點:「從這一筆開始是擺位 Y」。任何一筆前面都可以放 */
   .det .swrow { display:flex; align-items:center; gap:8px; margin:3px 0;
                 padding:3px 8px; border-radius:6px; font-size:11px; }
   .det .swrow.on { background:var(--brand-soft); color:var(--brand); }
   .det .swrow.on b { font-weight:600; }
-  .det .swrow.add { padding:0 8px; opacity:.25; transition:opacity .12s; }
-  .det .swrow.add:hover, .det .swrow.add:focus-within { opacity:1; }
   .det .swrow button { font-size:10px; padding:1px 7px; }
   .det .swrow select { font-size:11px; padding:2px 6px; width:auto; }
   .det .swrow .sp { flex:1; }
+  .det .nfd { font-size:10px; margin-left:6px; padding:0 6px; border-radius:9px;
+               color:var(--warn); border:1px solid #b7791f66; cursor:help; }
+  /* 計畫編輯器的兩段:① DUT 屬性 ② 測項與擺位切換點 */
+  .dsec { display:flex; align-items:center; gap:8px; margin:14px 0 4px;
+          font-size:12px; font-weight:600; }
+  .dsec .n { width:18px; height:18px; border-radius:50%; background:var(--brand);
+             color:#fff; font-size:11px; display:inline-flex; align-items:center;
+             justify-content:center; flex:none; }
+  .dsec small { font-weight:400; color:var(--muted); }
+  .tags { display:flex; gap:6px; flex-wrap:wrap; margin-top:2px; }
+  .tags span { font-size:10px; padding:0 6px; border-radius:9px;
+                      border:1px solid var(--line-2); color:var(--muted);
+                      white-space:nowrap; max-width:100%; overflow:hidden;
+                      text-overflow:ellipsis; }
+  .tags .dut { border-color:var(--brand-line); color:var(--brand); }
+  .tags .nodut { border-color:#b7791f55; color:var(--warn); }
+  .howto { font-size:12px; color:var(--muted); line-height:1.7; margin:4px 0 10px;
+           padding:9px 12px; border-radius:8px; background:var(--sunk); }
+  .howto b { color:var(--fg); }
   .between .su { color:var(--brand); }
   .between .sx { color:var(--fail); }
 
@@ -201,20 +254,39 @@
     </div>
 
     <div class="cranenote" id="crane-note" style="display:none"></div>
-    <div id="seq" class="grow"><div class="empty">Empty — add plans from the left</div></div>
+    <div id="seq" class="grow"></div>
+    <!-- 結果:這一批(最近一步)的 PASS / FAIL 分組、擺位未套用,以及 CSV -->
+    <div class="row" style="margin-top:8px">
+      <button id="btn-records" style="flex:1">History &amp; status breakdown</button>
+      <button id="btn-csv" title="All results of the last batch, including hardware warnings">CSV</button>
+    </div>
   </section>
 </main>
 </div>
 
 <!-- 計畫細節:這個計畫會跑哪些測項 -->
 <div class="ov" id="detov">
-  <div class="bx" style="width:min(680px,94vw)">
-    <h3 id="dt-title">Plan details</h3>
+  <div class="bx" style="width:min(760px,94vw)">
+    <h3 id="dt-title">Plan</h3>
     <div class="hint" id="dt-meta" style="margin:0"></div>
     <div class="hint" id="dt-desc" style="margin:6px 0 0"></div>
-    <!-- 切換點:在兩筆之間放「從這裡開始是擺位 Y」。擺位清單來自 MCC -->
-    <div class="hint" id="dt-setup" style="margin:6px 0 0"></div>
     <div class="hint" id="dt-when" style="margin:6px 0 0"></div>
+
+    <!-- ① DUT 屬性 = ACQUA 精靈的答案。開跑前寫進 ACQUA 並讀回比對 -->
+    <div class="dsec"><span class="n">1</span>DUT properties
+      <small>— written into ACQUA right before this plan runs</small></div>
+    <div class="dutbar" id="dt-dut">
+      <span class="lbl">DUT</span>
+      <span class="val" id="dt-dut-sum">…</span>
+      <button id="dt-dut-edit">Edit…</button>
+    </div>
+    <div class="hint" id="dt-dut-warn"></div>
+
+    <!-- ② 切換點:在某一筆前面放「從這裡開始是擺位 Y」。擺位清單來自 MCC -->
+    <div class="dsec"><span class="n">2</span>Items, setup switches and hardware</div>
+    <div class="hint" id="dt-setup"></div>
+    <div class="dfind"><input id="dt-find" placeholder="Find an item — SMD number or part of the name"
+      spellcheck="false"><small id="dt-find-n"></small></div>
     <div class="det" id="dt-items"></div>
     <div class="acts">
       <button class="primary" id="dt-close">Close</button>
@@ -319,6 +391,8 @@
 
 
 
+{% include '_dutprops.html' %}
+
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c =>
@@ -421,23 +495,25 @@ function render() {
     <div class="pl">
       <div class="t">
         <b>${esc(p.title)}</b>
-        <small>${p.count} items</small>
+        <small>${p.count} items · ${esc((p.source || {}).database || '')}</small>
+        <div class="tags">${planTags(p)}</div>
       </div>
       <div class="btns">
         <button data-add="${esc(p.id)}">Add</button>
-        <button data-detail="${esc(p.id)}">Details</button>
+        <button data-detail="${esc(p.id)}">Edit</button>
         <button data-del="${esc(p.id)}">Delete</button>
       </div>
     </div>`).join('')
     : (plans.length
         ? `<div class="empty">No plans match "${esc(query)}"</div>`
-        : '<div class="empty">No plans yet — pick items on the Test run page and save them</div>');
+        : '<div class="empty">No plans yet — pick items on the Test run page and press'
+          + ' <b>Save as plan</b></div>');
 
   // ── 執行序列 ──
   const sb = $('#seq');
   if (typing) { paintSeqButtons(); return; }
   if (!seq.length) {
-    sb.innerHTML = '<div class="empty">Empty — add plans from the left</div>';
+    sb.innerHTML = HOWTO;
   } else {
     let prevDb = S.database || null;
     let prevSetup = null;        // 上一步結束時的擺位;null = 目前的位置
@@ -468,6 +544,7 @@ function render() {
             <div class="t">
               <b>${esc(p.title || '(deleted)')}</b>
               <div class="src">${srcLine(p)} · ${p.count || 0} items</div>
+              <div class="tags" style="margin-top:3px">${planTags(p, true)}</div>
             </div>
             <div class="btns">
               <button class="ghost" data-up="${i}" ${i === 0 ? 'disabled' : ''}>↑</button>
@@ -600,6 +677,7 @@ async function openDetail(id) {
     + (p.updated && p.updated !== p.created
        ? ` · updated ${p.updated.replace('T', ' ')}` : '');
   $('#dt-items').innerHTML = '<div>Loading…</div>';
+  $('#dt-find').value = '';
   $('#detov').classList.add('on');
 
   // 清單頁只回摘要,完整的 items 要另外拿
@@ -607,17 +685,161 @@ async function openDetail(id) {
   if (!r.ok) { $('#dt-items').innerHTML = '<div>Load failed</div>'; return; }
   if (detailId !== id) return;
   dtItems = r.plan.items || [];
+  dtHw = r.plan.hardware || {};
   dtPick = null;
+  hwPick = null;
+  dtDut = null;
   renderDetailItems();
+  loadDut(id);
   $('#dt-title').textContent = `${p.title} (${dtItems.length} items)`;
-  loadSetups().then(renderDetailItems);
+  Promise.all([loadSetups(), loadHwInfo()]).then(renderDetailItems);
 }
 
-// ── 切換點編輯 ────────────────────────────────
+// ── 計畫卡片上的小標籤 ───────────────────────────
+function planTags(p, inSeq) {
+  const sum = DutProps.summary(p.variables || {}, 3);
+  const n = (p.switches || []).length;
+  return (sum ? `<span class="dut" title="DUT properties">${esc(sum)}</span>`
+              : '<span class="nodut" title="ACQUA keeps whatever the last DUT left">'
+                + 'DUT properties not set</span>')
+    + (inSeq ? '' : (n ? `<span>⇄ ${n} setup switch${n > 1 ? 'es' : ''}</span>`
+                       : '<span>no setup switch</span>'))
+    + (Object.keys(p.hardware || {}).length
+       ? `<span title="${esc(Object.entries(p.hardware).map(([k, v]) => k + ' → ' + v).join('\n'))}">`
+         + `🔌 ${new Set(Object.values(p.hardware)).size} hardware setting(s)</span>` : '');
+}
+
+const HOWTO = `<div class="howto">
+  <b>How it works</b><br>
+  1. <b>Test run</b> page: open the project, set <b>DUT properties</b>, tick the items,
+     <b>Save as plan</b>.<br>
+  2. Here: <b>Edit</b> a plan to add a <b>setup switch</b> before any item that needs a
+     different setup.<br>
+  3. <b>Add</b> plans to this sequence, set the DUT / mic power / report per step, then
+     <b>▶ Run</b>. Nothing pops up — the wizard answers and setups are already in the plans.
+</div>`;
+
+// ── 計畫編輯器 ①:DUT 屬性 ─────────────────────────
+// 走 /api/plans/<id>/dut —— 用 SQL 讀計畫來源專案的樹,不切 ACQUA。
+let dtDut = null;             // {groups, scopes, variables, not_for_dut, unsure}
+
+async function loadDut(id) {
+  let r;
+  try { r = await (await fetch('/acqua/api/plans/' + encodeURIComponent(id) + '/dut')).json(); }
+  catch (e) { r = {ok: false, error: String(e)}; }
+  if (detailId !== id) return;
+  dtDut = r.ok ? r : {groups: [], variables: (byId(id) || {}).variables || {},
+                      not_for_dut: [], unsure: [], error: r.error || 'failed'};
+  paintDut();
+  renderDetailItems();
+}
+
+function paintDut() {
+  const d = dtDut;
+  const sum = d ? DutProps.summary(d.variables, 8, d.groups) : '';
+  const need = d && (d.groups || []).length > 0;
+  const bar = $('#dt-dut');
+  bar.classList.toggle('unset', !!d && !sum && need);
+  bar.classList.toggle('none', !!d && !sum && !need);
+  $('#dt-dut-sum').textContent = !d ? 'reading…'
+    : sum || (need ? 'not set — ACQUA keeps whatever the last DUT left'
+                   : 'not needed — this project has no conditional items');
+  $('#dt-dut-edit').disabled = !d;
+  const msgs = [];
+  if (d && d.error) msgs.push(`<span style="color:var(--fail)">${esc(d.error)}</span>`);
+  // 單選題計畫沒選 —— 開跑時用精靈的預設(跟第一次開 ACQUA 的精靈一樣),講出來
+  const dflt = (d && d.defaults) || [];
+  if (dflt.length && sum) msgs.push(`<span style="color:var(--warn)">Not chosen in this plan, so `
+    + `the wizard's default is used: ` + dflt.map(x => `<b>${esc(frameTitle(x.var))} = `
+    + `${esc(x.value)}</b>`).join(', ') + ` — <a href="#" id="dt-dut-fix">choose</a></span>`);
+  $('#dt-dut-warn').innerHTML = msgs.join('<br>');
+  const fix = $('#dt-dut-fix');
+  if (fix) fix.onclick = (e) => { e.preventDefault(); $('#dt-dut-edit').click(); };
+}
+
+/** 變數 → 它在精靈上的題目(講給人聽用題目,不要用變數名)。 */
+function frameTitle(v) {
+  const g = ((dtDut && dtDut.groups) || []).find(x => x.exact && x.frame && x.frame.var === v);
+  return g ? g.title : v;
+}
+
+$('#dt-dut-edit').onclick = () => {
+  if (!dtDut) return;
+  const id = detailId;
+  DutProps.open({
+    groups: dtDut.groups || [], scopes: dtDut.scopes || {}, values: dtDut.variables || {},
+    title: 'DUT properties — ' + ((byId(id) || {}).title || ''),
+    okLabel: 'Save to plan',
+    onOk: async (v) => {
+      const r = await post('/acqua/api/plans/' + encodeURIComponent(id) + '/dut',
+                           {variables: v});
+      if (!r.ok) { alert(r.error || 'Save failed'); return false; }
+      if (detailId === id) { dtDut = r; paintDut(); renderDetailItems(); }
+      plans = r.plans || plans;
+      render();
+    },
+  });
+};
+
+// ── 計畫編輯器 ②:切換點 ────────────────────────────
 // 切換點 = 「從這一筆開始是擺位 Y」,存在 plan 那一筆的 setup 上(MCC 的擺位 id)。
-// 只能放在資料夾的邊界:同一個資料夾的相鄰測項常常是「錄音 → 分析」,
-// 中間換擺位只會讓機構白動。後端也會再擋一次。
+// 任何一筆前面都可以放 —— 2026-12-21 使用者要求針對特定 SMD 放(以前只能在資料夾邊界)。
 let dtItems = [];
+// 硬體設定以 MMD(資料夾)為單位:{資料夾路徑: 名稱},子資料夾沒指定就繼承上層。
+// 跑到那個資料夾的第一筆之前切(規則見 acqua/hwplan.py)。
+let dtHw = {};
+let hwPick = null;             // 正在挑硬體設定的資料夾路徑
+let hwInfo = null;             // {available, active, acqua_own}
+async function loadHwInfo(force) {
+  if (hwInfo && !force) return hwInfo;
+  try {
+    const r = await (await fetch('/acqua/api/hardware-overview')).json();
+    hwInfo = r.ok ? r.result : {available: [], acqua_own: {}, error: r.error};
+  } catch (e) { hwInfo = {available: [], acqua_own: {}, error: String(e)}; }
+  return hwInfo;
+}
+const hwAnc = p => { const s = String(p || '').split(' / ').filter(Boolean);
+                     return s.map((_, n) => s.slice(0, s.length - n).join(' / ')); };
+const hwNearest = (p, m) => { for (const a of hwAnc(p)) if (m && a in m) return [a, m[a]];
+                              return [null, null]; };
+
+/** 資料夾標題列右邊的硬體設定標籤 / 選單。 */
+function hwCell(path) {
+  const own = hwNearest(path, (hwInfo || {}).acqua_own);
+  if (own[0]) return `<span class="hw own" title="This folder has its own hardware setting in ACQUA `
+    + `(set on “${esc(own[0].split(' / ').pop())}”) — ACQUA uses it; change it in ACQUA">🔌 ${esc(own[1])} (ACQUA)</span>`;
+  if (hwPick === path) {
+    const av = (hwInfo || {}).available || [];
+    const scope = hwAnc(path).map((a, n) => `<option value="${esc(a)}">${n === 0 ? 'this folder'
+      : 'from “' + esc(a.split(' / ').pop()) + '” down'}</option>`).join('');
+    return `<select data-hwscope>${scope}</select><select data-hwpick>`
+      + `<option value="">Choose a hardware setting…</option>`
+      + av.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('') + '</select>'
+      + `<button class="ghost hw" data-hwcancel="1">Cancel</button>`;
+  }
+  const [at, name] = hwNearest(path, dtHw);
+  const known = !hwInfo || !(hwInfo.available || []).length || (hwInfo.available || []).includes(name);
+  if (!at) return `<button class="ghost hw" data-hwadd="${esc(path)}"
+      title="Use a hardware setting for this folder (and the folders inside it)">🔌 hardware</button>`;
+  if (at !== path) return `<button class="ghost hw inh${known ? '' : ' bad'}" data-hwadd="${esc(path)}"
+      title="Inherited from “${esc(at.split(' / ').pop())}” — click to set this folder differently">`
+      + `🔌 ${esc(name)}${known ? '' : ' ⚠ not in ACQUA'}</button>`;
+  return `<span class="hw set${known ? '' : ' bad'}" title="${known
+      ? 'Switched to before the first item of this folder; folders inside it inherit it'
+      : 'ACQUA has no hardware setting with this name — the run will be refused'}">🔌 <b>${esc(name)}</b>`
+    + `${known ? '' : ' ⚠ not in ACQUA'}<button data-hwrm="${esc(path)}" title="Remove">✕</button></span>`;
+}
+
+async function saveHardware() {
+  const r = await post('/acqua/api/plans/' + encodeURIComponent(detailId) + '/hardware',
+                       {hardware: dtHw});
+  if (!r.ok) { setupErr = r.error || 'Save failed'; renderDetailItems(); return; }
+  setupErr = '';
+  dtHw = r.plan.hardware || {};
+  plans = r.plans || plans;
+  renderDetailItems();
+  render();
+}
 let dtPick = null;             // 正在挑擺位的那個位置
 let setupList = null;          // MCC 的擺位清單(沒接 MCC 時是 mock-A/B/C)
 let setupErr = '';
@@ -632,45 +854,67 @@ async function loadSetups(force) {
   return setupList;
 }
 
-const switchOk = (items, i) =>
-  i === 0 || !items[i].path || items[i].path !== (items[i - 1] || {}).path;
+const smdNo = x => x.number ?? ((dtDut && dtDut.numbers) || {})[x.row_id] ?? '';
+
+/** 這一筆右邊:切換點標籤「↓ 擺位名 ✕」、正在選的下拉,或淡淡的「⇄ setup」。 */
+function swCell(x, i) {
+  if (dtPick === i) {
+    const opts = (setupList || []).map(s =>
+      `<option value="${esc(s.id)}">${esc(s.name)}${s.group ? ' — ' + esc(s.group) : ''}`
+      + `${(s.problems || []).length ? ' ⚠ ' + esc(s.problems.join('; ')) : ''}</option>`).join('');
+    return `<select data-swpick="${i}"><option value="">Choose a setup…</option>${opts}</select>`
+      + `<button class="ghost swb" data-swcancel="1" style="opacity:1">Cancel</button>`;
+  }
+  if (!x.setup) return `<button class="ghost swb" data-swadd="${i}"
+      title="Change the setup from this item on">⇄ setup</button>`;
+  const hit = (setupList || []).find(s => s.id === x.setup.id);
+  const known = !setupList || !setupList.length || !!hit;
+  const probs = (hit && hit.problems) || [];
+  const warn = !known ? 'not on the MCC' : probs.join('; ');
+  return `<span class="swchip${warn ? ' bad' : ''}" title="${esc(warn ||
+      'From this item on, everything below runs with this setup')}">↓ <b>${esc(x.setup.name)}</b>`
+    + (warn ? ' ⚠' : '') + `<button data-swrm="${i}" title="Remove">✕</button></span>`;
+}
 
 function renderDetailItems() {
   const n = dtItems.filter(x => x.setup).length;
   const mock = S.crane_kind === 'mock';
   $('#dt-setup').innerHTML =
-    `<b>Setup switches: ${n}</b> · hover between two items to add one`
-    + ' (only at a folder boundary)'
+    `<b>${n} setup switch${n === 1 ? '' : 'es'}</b> · hover an item and press <b>⇄ setup</b>:`
+    + ' <b>↓ name</b> on that item = it and everything below run with that setup (until the next switch).'
+    + ' No switch = stays where the rig already is.'
+    + '<br><b>🔌 hardware</b> on a folder = ACQUA switches to that hardware setting before the folder’s'
+    + ' first item; folders inside it inherit it. Not set = keeps whatever is active'
+    + (hwInfo && hwInfo.active ? ` (now: <b>${esc(hwInfo.active)}</b>)` : '') + '.'
+    + (hwInfo && hwInfo.error ? ` · <span style="color:var(--fail)">hardware settings: ${esc(hwInfo.error)}</span>` : '')
     + (mock ? ' · <span style="color:var(--warn)">no MCC configured — simulated setups</span>' : '')
     + (setupErr ? ` · <span style="color:var(--fail)">${esc(setupErr)}</span>` : '');
   if (!dtItems.length) { $('#dt-items').innerHTML = '<div>This plan has no items</div>'; return; }
-  let prev = null;
-  $('#dt-items').innerHTML = dtItems.map((x, i) => {
-    let gap = '';
-    if (x.setup) {
-      const hit = (setupList || []).find(s => s.id === x.setup.id);
-      const known = !setupList || !setupList.length || !!hit;
-      const probs = (hit && hit.problems) || [];
-      gap = `<div class="swrow on">↓ from here: <b>${esc(x.setup.name)}</b>`
-        + (known ? '' : ' <span style="color:var(--fail)">(not on the MCC)</span>')
-        + (probs.length ? ` <span style="color:var(--fail)">⚠ ${esc(probs.join('; '))}</span>` : '')
-        + `<span class="sp"></span><button class="ghost" data-swrm="${i}">✕ Remove</button></div>`;
-      prev = x.setup.name;
-    } else if (dtPick === i) {
-      const opts = (setupList || []).map(s =>
-        `<option value="${esc(s.id)}">${esc(s.name)}${s.group ? ' — ' + esc(s.group) : ''}`
-        + `${(s.problems || []).length ? ' ⚠ ' + esc(s.problems.join('; ')) : ''}</option>`).join('');
-      gap = `<div class="swrow on">↓ from here:
-          <select data-swpick="${i}"><option value="">Choose a setup…</option>${opts}</select>
-          <span class="sp"></span><button class="ghost" data-swcancel="1">Cancel</button></div>`;
-    } else if (switchOk(dtItems, i)) {
-      gap = `<div class="swrow add"><button class="ghost" data-swadd="${i}">＋ switch setup here</button>`
-        + `<small>${i === 0 ? (prev ? '' : 'no switch = stays where the rig already is') : ''}</small></div>`;
+  const nfd = new Map(((dtDut && dtDut.not_for_dut) || []).map(x => [x.index, x]));
+  const find = ($('#dt-find').value || '').trim().toLowerCase();
+  const match = x => !find || String(smdNo(x)) === find
+    || (x.title || '').toLowerCase().includes(find);
+  let path = null, shown = 0, html = '', on = false;
+  dtItems.forEach((x, i) => {
+    if (x.setup) on = true;                 // 被搜尋濾掉的切換點也要算進範圍
+    if (!match(x) && !(x.setup && !find)) return;
+    shown++;
+    if ((x.path || '') !== path) {
+      path = x.path || '';
+      html += `<div class="dfold"><span class="fp">${esc(path || '(no folder)')}</span>`
+        + (path ? hwCell(path) : '') + '</div>';
     }
-    return gap + `<div>${i + 1}. #${x.row_id} ${esc(x.title)}`
-      + (x.path ? `<br><small>　　${esc(x.path)}</small>` : '') + '</div>';
-  }).join('');
+    const nf = nfd.get(i);
+    html += `<div class="ditem${nf ? ' out' : ''}${on ? ' swon' : ''}"><span class="no" title="SMD number (same as ACQUA's SMD number column)">`
+      + `${smdNo(x)}</span><span class="t">${esc(x.title)}`
+      + (nf ? `<span class="nfd" title="${esc(nf.why || '')}">won't run for this DUT</span>` : '')
+      + '</span>' + swCell(x, i)
+      + '</div>';
+  });
+  $('#dt-items').innerHTML = html || '<div>No item matches</div>';
+  $('#dt-find-n').textContent = find ? `${shown} of ${dtItems.length}` : `${dtItems.length} items`;
 }
+$('#dt-find').addEventListener('input', renderDetailItems);
 
 async function saveSwitches() {
   const switches = dtItems.map((x, i) => x.setup
@@ -700,9 +944,30 @@ $('#dt-items').addEventListener('click', (e) => {
     saveSwitches();
   } else if (b.dataset.swcancel !== undefined) {
     dtPick = null; renderDetailItems();
+  } else if (b.dataset.hwadd !== undefined) {
+    hwPick = b.dataset.hwadd;
+    loadHwInfo().then(() => {
+      renderDetailItems();
+      const sel = $('#dt-items select[data-hwpick]');
+      if (sel) sel.focus();
+    });
+  } else if (b.dataset.hwrm !== undefined) {
+    delete dtHw[b.dataset.hwrm];
+    saveHardware();
+  } else if (b.dataset.hwcancel !== undefined) {
+    hwPick = null; renderDetailItems();
   }
 });
 $('#dt-items').addEventListener('change', (e) => {
+  const hw = e.target.closest('select[data-hwpick]');
+  if (hw) {
+    if (!hw.value) return;
+    const scope = hw.parentElement.querySelector('select[data-hwscope]');
+    dtHw[(scope && scope.value) || hwPick] = hw.value;
+    hwPick = null;
+    saveHardware();
+    return;
+  }
   const sel = e.target.closest('select[data-swpick]');
   if (!sel || !sel.value) return;
   const s = (setupList || []).find(x => x.id === sel.value);
@@ -897,6 +1162,7 @@ function paintRun() {
     $('#r-total').textContent = cur.total;
     $('#r-name').textContent = cur.title;
     $('#r-bar').style.width = (cur.total ? cur.index / cur.total * 100 : 0) + '%';
+    if (running) NOTIFY.progress(cur.index, cur.total);
     $('#r-left').textContent = Math.max(0, (cur.total || 0) - (sm.total || 0));
   }
   $('#r-pass').textContent = sm.passed || 0;
@@ -926,9 +1192,12 @@ function paintHold(h) {
   const box = $('#r-hold');
   if (!h) { box.style.display = 'none'; lastHold = null; return; }
   box.style.display = '';
-  $('#hold-t').innerHTML = `<b>${esc(h.setup_name)}</b> before #${h.row_id} ${esc(h.title)}`
+  $('#hold-t').innerHTML = `<b>${esc(h.setup_name)}</b> before ${smdLabel(h.row_id, h.title)}`
     + `<br><span style="color:var(--fail)">${esc(h.reason)}</span>`;
-  if (h.since !== lastHold) { lastHold = h.since; beep(); }
+  if (h.since !== lastHold) {
+    lastHold = h.since;
+    NOTIFY.attention('The setup did not apply', `${h.setup_name}: ${h.reason}`);
+  }
 }
 async function answerHold(action) {
   const r = await post('/acqua/api/setup-hold', {action});
@@ -945,19 +1214,27 @@ function paintSetupWarn(warn) {
   $('#r-sw-n').textContent = warn.length;
   // 只列最後 5 筆 —— 整份清單在跑完的摘要與 CSV 裡,這裡是提醒不是報表
   $('#r-sw-list').innerHTML = warn.slice(-5).map(w =>
-    `<div class="sw-row">#${w.row_id} ${esc(w.title)}<br>wanted
+    `<div class="sw-row">${smdLabel(w.row_id, w.title)}<br>wanted
        &ldquo;${esc(w.wanted)}&rdquo; — ${esc(w.reason)}</div>`).join('');
 }
 
 let lastBlk = null;
 function paintBlocking(b) {
   const box = $('#r-blk');
-  if (!b) { box.style.display = 'none'; lastBlk = null; return; }
+  if (!b) {
+    box.style.display = 'none';
+    if (lastBlk !== null) NOTIFY.stopFlash();
+    lastBlk = null;
+    return;
+  }
   box.style.display = '';
   $('#blk-t').textContent = `[${b.cls}] ${b.title}`;
   if (b.hwnd === lastBlk) return;
   lastBlk = b.hwnd;
-  beep();
+  // 只在「新的」視窗出現時叫一次,不要每次輪詢都嗶
+  NOTIFY.attention('ACQUA needs input',
+                   `${b.title}
+${(b.buttons || []).join(' / ') || 'This window needs an answer'}`);
   const bs = $('#blk-b');
   bs.innerHTML = '';
   for (const label of (b.buttons || [])) {
@@ -979,16 +1256,6 @@ async function answerBlk(hwnd, action) {
   $('#r-blk').style.display = 'none';
 }
 
-let actx = null;
-function beep() {
-  try {
-    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-    const o = actx.createOscillator(), g = actx.createGain();
-    o.frequency.value = 880; g.gain.value = .2;
-    o.connect(g); g.connect(actx.destination);
-    o.start(); o.stop(actx.currentTime + .18);
-  } catch (e) {}
-}
 
 // ── 執行 ──────────────────────────────────────
 $('#btn-run').onclick = runSeq;
@@ -1057,6 +1324,7 @@ $('#pf-again').onclick = async () => {
 
 async function runSeq() {
   if (running || !seq.length) return;
+  askNotifyPermission();          // 授權要由使用者動作觸發,借按 Run 的這一下
   const pf = await preflight();
   if (!pf) return;
   running = true; abort = false; curStep = -1;
@@ -1149,9 +1417,20 @@ async function runSeq() {
       if (switches.length) {
         log('   Setup switches: ' + switches.map(x => x.setup_name).join(' → '));
       }
+      // DUT 屬性:/api/run 會先寫進 ACQUA、讀回比對,對不上就不跑
+      const variables = (prep.plan && prep.plan.variables) || {};
+      log('   DUT properties: ' + (DutProps.summary(variables, 8)
+          || 'not set in this plan — ACQUA keeps its current values'));
+      // 硬體設定(以 MMD 為單位):/api/run 會在每個要換的資料夾第一筆之前切、讀回比對
+      const hardware = (prep.plan && prep.plan.hardware) || {};
+      const nhw = Object.keys(hardware).length;
+      if (nhw) log('   Hardware: ' + Object.entries(hardware)
+        .map(([p, n]) => `${p.split(' / ').pop()} → ${n}`).join(' · '));
       const j = await post('/acqua/api/run',
-                           {row_ids, ctx: prep.ctx, comment, switches});
+                           {row_ids, ctx: prep.ctx, comment, switches, variables, hardware});
       if (!j.ok) { log('Submit failed: ' + (j.error || '')); break; }
+      (j.excluded || []).forEach(x =>
+        log(`   - not for this DUT, skipped: ${x.number ?? ''} ${x.title}`));
       log(`   Submitted ${row_ids.length} items · name "${comment || '(unnamed)'}"`);
 
       await waitDone();
@@ -1165,6 +1444,8 @@ async function runSeq() {
         // 擺位疑慮跟 pass/fail 一樣是「當前這一批」的,下一步會清掉 ——
         // 不當下記起來,整個序列跑完就只剩最後一步的數字(計畫書防線 ⑤)
         setupWarn: (S.setup_not_applied || []).slice(),
+        // 量測當下硬體條件不對的筆數(供電 / USB)—— 同樣是 PASS 也不能信
+        hwWarn: sm.hw_warn || 0,
         comment,
       });
       log(`[${i + 1}/${seq.length}] "${p.title}" done — `
@@ -1179,7 +1460,15 @@ async function runSeq() {
     render();
     $('#r-title').textContent = abort ? 'Sequence stopped' : 'Sequence complete';
     $('#r-name').textContent = '';
-    beep();
+    // 通知裡就要帶上疑慮 —— 無人值守的人回來先看到的是這則通知
+    const tot = stepResults.reduce((a, r) => ({pass: a.pass + r.pass, fail: a.fail + r.fail,
+        sw: a.sw + (r.setupWarn || []).length, hw: a.hw + (r.hwWarn || 0)}),
+      {pass: 0, fail: 0, sw: 0, hw: 0});
+    NOTIFY.progress(0, 0);
+    NOTIFY.done(abort ? 'Sequence stopped' : 'Sequence complete',
+                `${tot.pass} pass / ${tot.fail} fail`
+                + (tot.sw ? ` — ⚠️ ${tot.sw} without the required setup` : '')
+                + (tot.hw ? ` — ⚠️ ${tot.hw} with the hardware not ready` : ''));
     showDone(Math.round((Date.now() - t0) / 1000));
   }
 }
@@ -1196,13 +1485,16 @@ function showDone(secs) {
   // 整個序列的總數,所以是把每一步當下記下來的加總。
   const swAll = stepResults.flatMap(r => r.setupWarn || []);
   const sw = swAll.length;
+  const hw = stepResults.reduce((a, r) => a + (r.hwWarn || 0), 0);
   $('#dn-sum').innerHTML =
     `${stepResults.length} / ${seq.length} plans · `
     + `${Math.floor(secs / 60)}m ${secs % 60}s · `
     + `<b style="color:var(--ok)">${tot.pass} pass</b> / `
     + `<b style="color:var(--fail)">${tot.fail} fail</b>`
     + (sw ? ` · <b style="color:var(--warn)">⚠️ ${sw} without the`
-            + ` required setup</b>` : '');
+            + ` required setup</b>` : '')
+    + (hw ? ` · <b style="color:var(--warn)">⚠️ ${hw} with the hardware`
+            + ` not ready</b>` : '');
 
   // 每一個計畫各自的成績 —— 序列的重點就是「這幾批分別如何」
   $('#dn-steps').innerHTML = stepResults.length
@@ -1215,6 +1507,7 @@ function showDone(secs) {
           <span class="s"><b class="p">${r.pass}</b> / <b class="f">${r.fail}</b>${
             (r.setupWarn || []).length
               ? ` <b style="color:var(--warn)">⚠️${r.setupWarn.length}</b>` : ''
+          }${r.hwWarn ? ` <b style="color:var(--warn)" title="hardware not ready">⚡${r.hwWarn}</b>` : ''
           }</span>
         </div>`).join('')
     : '<div class="hint">No plan finished.</div>';
@@ -1300,8 +1593,17 @@ function waitDone() {
 // 序列自己的 running 旗標也要算進去,不是只看後端在不在跑。
 window.__isBusy = () => !!(running || (S && S.running));
 
-loadPlans();
+loadPlans().then(() => {
+  const m = /^#plan=(.+)$/.exec(location.hash);
+  if (m && byId(decodeURIComponent(m[1]))) openDetail(decodeURIComponent(m[1]));
+});
 poll();
+</script>
+{% include '_records.html' %}
+{% include '_notify.html' %}
+<script>
+$('#btn-records').onclick = openRecords;
+$('#btn-csv').onclick = () => { location.href = '/acqua/api/results.csv'; };
 </script>
 {% include '_runmini.html' %}
 {% include '_leaveguard.html' %}

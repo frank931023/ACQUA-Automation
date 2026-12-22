@@ -1,0 +1,159 @@
+{# 執行紀錄:這一批的結果,PASS / FAIL 各自按狀態碼分組;擺位未套用的排最前面。
+   序列頁用(以前在測試執行頁)。需要頁面已經有全域的 S(/api/status)、$、esc。
+   開啟:openRecords()。 #}
+<style>
+  .rc-sum { display:flex; gap:10px; margin:10px 0 6px; }
+  .rc-sum div { flex:1; text-align:center; border-radius:9px; padding:9px 6px;
+                border:1px solid var(--line); }
+  .rc-sum b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
+  .rc-sum .p b { color:var(--ok); }
+  .rc-sum .f b { color:var(--fail); }
+  .rc-sum small { font-size:11px; color:var(--muted); }
+  .rc-grp { margin-top:12px; }
+  .rc-grp > h4 { font-size:12px; margin:0 0 6px; }
+  .rc-row { display:flex; align-items:center; gap:9px; padding:7px 10px;
+            border:1px solid var(--line); border-radius:8px; margin-bottom:5px;
+            cursor:pointer; font-size:12px; }
+  .rc-row:hover { border-color:#c9ced6; }
+  .rc-row .code { font-family:ui-monospace,Menlo,monospace; font-size:11px;
+                  color:var(--muted); min-width:26px; }
+  .rc-row .nm { flex:1; }
+  .rc-row .n { font-variant-numeric:tabular-nums; font-weight:600; }
+  .rc-row .ours { font-size:10px; color:#c2410c; border:1px solid #c2410c55;
+                  border-radius:20px; padding:1px 7px; }
+  .rc-items { margin:0 0 8px 12px; padding:8px 10px; border-left:2px solid var(--line);
+              max-height:240px; overflow-y:auto; }
+  .rc-items div { font-size:11px; padding:2px 0; color:var(--fg); }
+  .rc-items small { color:var(--muted); }
+  #recov .sw-row { padding:6px 10px; margin-bottom:5px; font-size:12px;
+                   border:1px solid #b7791f55; border-radius:8px; background:#b7791f10; }
+  #recov .sw-row small { color:var(--muted); }
+</style>
+
+<!-- ── ② 執行紀錄:PASS / FAIL 各自按狀態碼分組 ── -->
+<div id="recov" class="ov">
+  <div class="rbx" style="max-width:680px">
+    <h3>Run history</h3>
+    <div class="meta" id="rc-head"></div>
+    <div class="rc-sum">
+      <div class="p"><b id="rc-p">0</b><small>Pass</small></div>
+      <div class="f"><b id="rc-f">0</b><small>Fail</small></div>
+      <div><b id="rc-t">0</b><small>Total</small></div>
+    </div>
+    <div id="rc-body" style="max-height:52vh;overflow-y:auto"></div>
+    <div class="acts2">
+      <button class="primary" id="btn-rec-close">Close</button>
+      <span style="flex:1"></span>
+      <button id="btn-rec-csv">Download CSV</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/** 「SMD 編號 · 名稱」—— 畫面上只用 ACQUA 的 SMD 編號,不露資料庫內部 id。
+    編號從目前載入的測項查(這些紀錄都是這個專案這一輪的)。 */
+function smdLabel(rid, title) {
+  const s = (S.smds || []).find(x => x.row_id === rid);
+  const no = s && s.number != null ? s.number + ' · ' : '';
+  return no + esc(title || (s && s.title) || '');
+}
+
+// ── ② 執行紀錄:PASS / FAIL 兩大類,各自按狀態碼分組 ────
+// 狀態碼名稱由後端給(/api/status-codes),前端不自己抄一份 ——
+// 抄了就有兩份真相,而 0-8 的語意是從 TypeLib 來的。
+let codeInfo = null;          // {code: {name, ours, passing}}
+let rcOpen = new Set();       // 展開了哪些狀態碼
+
+async function loadCodes() {
+  if (codeInfo) return codeInfo;
+  const r = await (await fetch('/acqua/api/status-codes')).json();
+  codeInfo = {};
+  (r.codes || []).forEach(c => { codeInfo[c.code] = c; });
+  return codeInfo;
+}
+
+/** 依狀態碼分組。回傳 [{code, name, ours, items}] */
+function rcGroups(results) {
+  const by = new Map();
+  results.forEach(r => {
+    const code = (r.code === null || r.code === undefined) ? 'x' : r.code;
+    if (!by.has(code)) by.set(code, []);
+    by.get(code).push(r);
+  });
+  const ord = c => (c === 'x' ? 99 : Number(c));
+  return [...by.entries()]
+    .sort((a, b) => ord(a[0]) - ord(b[0]))
+    .map(([code, items]) => {
+      const info = codeInfo[code] || {};
+      return {code, items, ours: !!info.ours, unknown: !!info.unknown,
+              name: info.name || (code === 'x' ? 'No status code' : 'Unknown(' + code + ')')};
+    });
+}
+
+function renderRecords() {
+  const res = S.results || [];
+  const pass = res.filter(r => r.passed), fail = res.filter(r => !r.passed);
+  $('#rc-p').textContent = pass.length;
+  $('#rc-f').textContent = fail.length;
+  $('#rc-t').textContent = res.length;
+  $('#rc-head').textContent = res.length
+    ? `${S.open_project || ''} / ${S.measurement_object || ''}`
+    : 'No results yet';
+
+  const block = (label, list, cls) => {
+    if (!list.length) return '';
+    return `<div class="rc-grp"><h4>${label} (${list.length})</h4>`
+      + rcGroups(list).map(g => {
+          const key = cls + ':' + g.code;
+          const open = rcOpen.has(key);
+          return `<div class="rc-row" data-k="${esc(key)}">
+              <span class="code">${g.code === 'x' ? '—' : g.code}</span>
+              <span class="nm">${esc(g.name)}</span>
+              ${g.unknown ? '<span class="ours">not reported — not a verdict</span>'
+                 : (g.ours ? '<span class="ours">ours</span>' : '')}
+              <span class="n">${g.items.length}</span>
+              <span class="hint">${open ? '▲' : '▼'}</span>
+            </div>`
+            + (open
+               ? '<div class="rc-items">' + g.items.map(x =>
+                   `<div>${smdLabel(x.row_id, x.title)}`
+                   + (x.path ? `<br><small>${esc(x.path)}</small>` : '')
+                   + '</div>').join('') + '</div>'
+               : '');
+        }).join('')
+      + '</div>';
+  };
+
+  // 擺位未套用的清單排在最前面(計畫書防線 ⑤)。
+  // 它跟 PASS / FAIL 是**兩件不同的事** —— 一筆可以 PASS 又同時可疑,
+  // 所以不能併進狀態碼分組,要獨立一區。
+  const warn = S.setup_not_applied || [];
+  const warnBlock = warn.length
+    ? `<div class="rc-grp"><h4>⚠️ Setup not applied (${warn.length})</h4>`
+      + `<div class="warnbox" style="margin:0 0 8px">Measured at whatever
+           position the rig was already in — the data may be wrong.</div>`
+      + warn.map(w => `<div class="sw-row">${smdLabel(w.row_id, w.title)}
+           <br><small>wanted &ldquo;${esc(w.wanted || '')}&rdquo; — ${esc(w.reason || '')}</small>
+         </div>`).join('')
+      + '</div>'
+    : '';
+
+  const html = warnBlock + block('PASS', pass, 'p') + block('FAIL', fail, 'f');
+  $('#rc-body').innerHTML = html || '<div class="empty">No results yet</div>';
+}
+
+$('#rc-body').onclick = (e) => {
+  const row = e.target.closest('.rc-row');
+  if (!row) return;
+  const k = row.dataset.k;
+  if (rcOpen.has(k)) rcOpen.delete(k); else rcOpen.add(k);
+  renderRecords();
+};
+async function openRecords() {
+  await loadCodes();
+  renderRecords();
+  $('#recov').classList.add('on');
+}
+$('#btn-rec-close').onclick = () => $('#recov').classList.remove('on');
+$('#btn-rec-csv').onclick   = () => { location.href = '/acqua/api/results.csv'; };
+</script>

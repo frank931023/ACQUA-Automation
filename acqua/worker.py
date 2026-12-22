@@ -137,6 +137,16 @@ class AcquaWorker(threading.Thread):
             return False
         return self.backend.answer_blocking_window(hwnd, action)
 
+    def leftover_windows(self):
+        """ACQUA 現在開著、需要處理的視窗。**不走佇列**,理由同 answer_blocking ——
+        只碰 Win32,不碰 COM。開跑前的閘門用。"""
+        if self.backend is None:
+            return []
+        try:
+            return self.backend.leftover_windows()
+        except Exception:                                   # noqa: BLE001
+            return []
+
     def stop(self):
         self._stop_event.set()
 
@@ -227,6 +237,10 @@ class AcquaWorker(threading.Thread):
             # ⭐ 混合模式
             "list_variables": lambda **kw: self.backend.list_variables(),
             "set_variables": lambda **kw: self.backend.set_variables(**kw),
+            # 計畫的 DUT 屬性 → ACQUA 變數(寫完讀回比對,對不上丟例外)
+            "apply_dut_props": lambda **kw: self.backend.apply_dut_props(**kw),
+            # 開跑前:這批送出去會不會被 ACQUA 的條件擋下(會開對話框停住)
+            "precheck_run": lambda **kw: self.backend.precheck_run(**kw),
             # 開跑前的歸屬驗證(同步呼叫,錯誤要能回到 HTTP)
             "check_rows": lambda **kw: self.backend.check_rows(**kw),
             # 計畫裡的測項 → 目前這個專案的 row_id(跨庫時靠路徑+名稱)
@@ -236,6 +250,8 @@ class AcquaWorker(threading.Thread):
             "wizard_options": lambda **kw: self.backend.wizard_options(),
             "list_hardware": lambda **kw: self.backend.list_hardware_settings(),
             "set_hardware": lambda **kw: self.backend.set_hardware_setting(**kw),
+            # 以 MMD 為單位的硬體設定:有哪些可選、ACQUA 裡哪些資料夾自己指定了
+            "hardware_overview": lambda **kw: self.backend.hardware_overview(),
             "mic_power": lambda **kw: self.backend.mic_power(),
             "set_mic_power": lambda **kw: self.backend.set_mic_power(**kw),
             "predict_run_set": lambda **kw: self.backend.predict_run_set(**kw),

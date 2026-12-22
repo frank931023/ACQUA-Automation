@@ -22,11 +22,18 @@
                 {"row_id": 3580, "title": "...", "path": "...",
                  "setup": {"id": "<MCC 的擺位 id>", "name": "RR-1.5m"}},   ← 切換點
                 ...],
-      "manual_excluded": [...]
+      "manual_excluded": [...],
+      "hardware": {"<資料夾路徑>": "<硬體設定名稱>", ...}       ← 以 MMD 為單位
     }
+
+hardware = 每個資料夾(MMD)用哪組硬體設定,子資料夾沒指定就繼承上層;
+跑到那個資料夾的第一筆之前切(規則見 acqua/hwplan.py)。
 
 切換點(item 上的 `setup`)= 「從這一筆開始是這個擺位」。存 MCC 的 id,
 名字只是顯示用 —— 在 MCC 改名不會讓切換點失效。見 acqua/setupcoord.py。
+
+variables = DUT 屬性(ACQUA 精靈的答案)。開跑前 /api/run 會寫進 ACQUA
+並讀回比對(規則見 acqua/wizard.py 的 dut_writes)。空的 = 不動 ACQUA 的變數。
 
 「暫存」與「正式儲存」是同一件事 —— 一律先寫檔再說,免得按了開始才發現
 剛剛選的東西沒留下來。差別只在 title 有沒有填。
@@ -200,6 +207,11 @@ class TestPlans:
                 "count": d.get("count", len(d.get("items") or [])),
                 # 切換點摘要 —— 序列頁要在按 Run 之前講出「這一步會換到哪」
                 "switches": switches_of(d.get("items") or []),
+                # DUT 屬性(精靈的答案)—— 卡片上要講出「這個計畫是給哪種受測物的」,
+                # 沒填的也要看得出來(開跑時 ACQUA 會沿用舊值)
+                "variables": d.get("variables") or {},
+                # 以 MMD 為單位的硬體設定 —— 卡片上要講「這一步會用哪幾組」
+                "hardware": d.get("hardware") or {},
                 # 這三個保留扁平欄位 —— 舊頁面與舊計畫檔都還在讀
                 "project": src.get("project") or "",
                 "database": src.get("database") or "",
@@ -233,6 +245,17 @@ class TestPlans:
             else:
                 it.pop("setup", None)
         d["items"] = items
+        d["updated"] = datetime.now().isoformat(timespec="seconds")
+        self._write(d)
+        return d
+
+    def set_hardware(self, plan_id: str, mapping) -> dict:
+        """整份換掉這個計畫「資料夾 → 硬體設定」的對照。只動 hardware 與 updated。"""
+        from .hwplan import clean
+        d = self.load(plan_id)
+        if d is None:
+            raise KeyError(plan_id)
+        d["hardware"] = clean(mapping)
         d["updated"] = datetime.now().isoformat(timespec="seconds")
         self._write(d)
         return d

@@ -27,7 +27,7 @@ from acqua.crane import make_crane
 from acqua.context import project_id_of
 from acqua.prefs import Prefs
 from acqua.runlog import RunLog
-from acqua.setupcoord import SetupCoordinator, switch_allowed, switches_for_run
+from acqua.setupcoord import SetupCoordinator, switches_for_run
 from acqua.state import SharedState
 from acqua.testplans import TestPlans, carry_switches, source_of, switches_of
 from acqua.worker import make_worker
@@ -422,16 +422,17 @@ def api_variables_get():
 
 @acqua_bp.route("/api/variables", methods=["POST"])
 def api_variables_set():
-    """[*] 混合模式的第一步:把 DUT 屬性寫成 ACQUA 變數。
+    """[*] 現在就把 DUT 屬性寫進 ACQUA(不跑任何測項)。
 
-    之後 StartMeasurements 時,專案樹的 ConditionalExecution 會讀這些變數,
-    自動決定哪些 SMD 要跑、哪些略過。
+    平常不需要按 —— /api/run 開跑前會自動寫。這支留給「只想更新 ACQUA
+    裡的變數,之後在 ACQUA 自己操作」的情況。
     """
     body = request.get_json(silent=True) or {}
     values = body.get("values") or {}
     if not values:
         return jsonify(ok=False, error="沒有提供任何變數"), 400
-    return _cmd("set_variables", timeout=180, values=values)
+    # 跟開跑前走同一條路:同樣的規則、同樣讀回比對
+    return _cmd("apply_dut_props", timeout=180, values=values)
 
 
 @acqua_bp.route("/api/last-run")
@@ -517,6 +518,66 @@ def api_run():
     except Exception as exc:                                # noqa: BLE001
         return jsonify(ok=False, error=str(exc)), 409
 
+    # ⭐ ACQUA 要是乾淨的才開跑:開著一個錯誤對話框(實測有 'Access violation')
+    #    或上一輪留下的提示 / 精靈,代表 ACQUA 的狀態可疑,帶著它跑出來的結果
+    #    不能信。序列的每一步也走這裡,所以兩個計畫之間殘留的視窗一樣擋得住。
+    left = worker.leftover_windows()
+    if left:
+        return jsonify(
+            ok=False, leftover_windows=left,
+            error="ACQUA has a window open that needs attention - deal with it in "
+                  "ACQUA first: " + "; ".join(
+                      "[%s] %s" % (w["cls"], w["title"])
+                      + (" - %s" % w["message"][:120] if w.get("message") else "")
+                      for w in left)), 409
+
+    # ⭐ DUT 屬性(精靈的答案)先寫進 ACQUA,讀回來比對過才開跑。
+    #    精靈測項被排除了,不寫的話 ACQUA 用的是上一台受測物留下的值,
+    #    而且不會報錯。單次執行與序列的每一步都走這裡。
+    #    沒給 = 不動 ACQUA 的變數(舊計畫沒存 DUT 屬性)。
+    variables = body.get("variables") or {}
+    if not isinstance(variables, dict):
+        return jsonify(ok=False, error="variables must be an object"), 400
+    if variables:
+        try:
+            worker.submit("apply_dut_props", values=variables).wait(timeout=180)
+        except Exception as exc:                            # noqa: BLE001
+            return jsonify(ok=False, error="DUT properties could not be written "
+                                           "to ACQUA - nothing was run: %s" % exc), 409
+    else:
+        state.log("DUT 屬性:這一批沒有指定 —— ACQUA 的變數維持現狀")
+
+    # ⭐ 照 ACQUA **現在**的變數檢查這一批(實測:逐項送也會評估條件,
+    #    擋下來時開對話框停住 —— 見 acqua/condeval.py 的 run_check):
+    #      要用的 DUT 屬性沒設     → 不送,講清楚缺哪個(= 對話框按「跳过该测试」)
+    #      條件說這一筆不跑        → 不送(送了 ACQUA 也只會開錯誤對話框)
+    #      要用的量測值還沒產生    → 只警告(同一批前面的測項可能會產生)
+    #    以前缺 DUT 屬性是整批拒絕開跑 —— 序列跑到半夜第三步才被拒,前兩步白跑。
+    try:
+        chk = worker.submit("precheck_run", row_ids=row_ids).wait(timeout=180)
+    except Exception as exc:                                # noqa: BLE001
+        return jsonify(ok=False, error="Pre-run check failed: %s" % exc), 409
+    for v, titles in sorted((chk.get("missing_settable") or {}).items()):
+        state.log("⚠️ DUT 屬性沒設 %s —— 要用它的 %d 筆不送(例如 %s)"
+                  % (v, len(titles), titles[0]), "warn")
+    for v, titles in sorted((chk.get("missing_measured") or {}).items()):
+        state.log("⚠️ %d 筆的條件要用量測值 %s,ACQUA 現在還沒有 —— 同一批前面的測項"
+                  "沒產生它的話,ACQUA 會開對話框停住(例如 %s)"
+                  % (len(titles), v, titles[0]), "warn")
+    asked = list(row_ids)                    # 排除之前的順序 —— 切換點要靠它往下移
+    excluded = chk.get("excluded") or []
+    if excluded:
+        gone = {x["row_id"] for x in excluded}
+        row_ids = [r for r in row_ids if r not in gone]
+        state.log("這 %d 筆不送(ACQUA 的條件會擋下,或缺它要用的 DUT 屬性):"
+                  % len(excluded), "warn")
+        for x in excluded:
+            state.log("    %s %s —— %s" % (x.get("number") or "", x["title"], x["why"]), "warn")
+        if not row_ids:
+            return jsonify(ok=False, excluded=excluded, error=(
+                "None of these items is for this DUT - ACQUA's conditions exclude all "
+                "of them with the current DUT properties.")), 409
+
     # 這一批的名稱 —— 會變成每筆結果在 ACQUA 裡的 Description
     # (實測:同一批的每一筆都拿到同一個字串,見 backend_com.run_smds)
     comment = str(body.get("comment") or "").strip()[:250]
@@ -524,18 +585,55 @@ def api_run():
     state.set(blocking_window=None)
     # 擺位:Plan 的切換點(/api/plans/<id>/prepare 已經對回這一輪的 row_id)。
     # 順序照送來的,不重排 —— 切換點是人放的,重排就對不上了。
+    # 掛著切換點的那一筆被條件排除時,切換點移到下一筆真的會送的 ——
+    # 丟掉的話,後面整段會在錯的擺位量。
     switches = {}
+    keep = set(row_ids)
     for sw in body.get("switches") or []:
         try:
             rid = int(sw.get("row_id"))
         except (TypeError, ValueError):
             continue
-        if rid in row_ids and sw.get("setup_id"):
-            switches[rid] = {"id": str(sw["setup_id"]),
-                             "name": str(sw.get("setup_name") or sw["setup_id"])}
+        if rid not in asked or not sw.get("setup_id"):
+            continue
+        nxt = next((r for r in asked[asked.index(rid):] if r in keep), None)
+        if nxt is None:
+            state.log("⚠️ 切換點「%s」後面的測項都被條件排除,不會換" % (
+                sw.get("setup_name") or sw["setup_id"]), "warn")
+            continue
+        switches[nxt] = {"id": str(sw["setup_id"]),
+                         "name": str(sw.get("setup_name") or sw["setup_id"])}
     setup_coord.begin(switches)
 
-    cmd = worker.submit("run_smds", row_ids=row_ids, comment=comment)
+    # 硬體設定(以 MMD 為單位,見 acqua/hwplan.py):跨進要換的資料夾就切。
+    #   計畫指定了 ACQUA 裡沒有的名稱 → 整批不開跑(這是設定錯,過夜跑下去全部白量)
+    #   資料夾在 ACQUA 裡自己指定了 → ACQUA 用它自己的,我們不切,講清楚
+    from acqua import hwplan
+    try:
+        hw_map = hwplan.clean(body.get("hardware"))
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    hw_switches = {}
+    if hw_map:
+        try:
+            ov = worker.submit("hardware_overview").wait(timeout=60)
+        except Exception as exc:                            # noqa: BLE001
+            return jsonify(ok=False, error="Could not read ACQUA's hardware "
+                                           "settings - nothing was run: %s" % exc), 409
+        bad = hwplan.unknown_names(hw_map, ov.get("available"))
+        if bad:
+            return jsonify(ok=False, error=(
+                "This plan uses hardware setting(s) ACQUA does not have: %s - "
+                "nothing was run. Fix them in the plan editor." % ", ".join(bad))), 409
+        by_id = {s["row_id"]: s for s in (state.smds or [])}
+        hw_switches, ignored = hwplan.switch_points(
+            [by_id[r] for r in row_ids if r in by_id], hw_map, ov.get("acqua_own"))
+        for x in ignored:
+            state.log("⚠️ 資料夾「%s」在 ACQUA 裡自己指定了硬體設定「%s」,ACQUA 會用它 ——"
+                      "計畫要的「%s」不會生效" % (x["path"], x["acqua"], x["wanted"]), "warn")
+
+    cmd = worker.submit("run_smds", row_ids=row_ids, comment=comment,
+                        hardware=hw_switches)
 
     # 給它一下下,萬一一送出就失敗,直接把錯誤回給前端而不是讓它空等
     try:
@@ -545,7 +643,7 @@ def api_run():
     except Exception as exc:                                # noqa: BLE001
         return jsonify(ok=False, error=str(exc)), 400
 
-    return jsonify(ok=True, queued=len(row_ids))
+    return jsonify(ok=True, queued=len(row_ids), excluded=excluded)
 
 
 @acqua_bp.route("/api/health")
@@ -764,10 +862,8 @@ def api_blocking():
 
 @acqua_bp.route("/api/wizard-options")
 def api_wizard_options():
-    """[*] 精靈選項 —— 從專案樹的 ConditionalExecution 反推出來。
-
-    ACQUA 自己的 DUT & Measurement Wizard 是 Tcl/Tk 的,內容讀不到;
-    但它的選項最後都變成變數,而變數的可能值都寫在條件式裡。
+    """[*] 精靈選項 —— 會問問題的腳本測項,題目直接從資料庫裡的原始碼讀
+    (acqua/scriptwiz.parse_wizard);讀不到題目的才從條件式反推。見 acqua/wizard.build_wizard。
     """
     return _cmd("wizard_options", timeout=180)
 
@@ -837,8 +933,8 @@ def api_plan_one(plan_id):
 def api_plan_switches(plan_id):
     """[*] 整份換掉這個計畫的切換點:{switches: [{index, setup_id, setup_name}]}。
 
-    index = 這個擺位從 plan items 的第幾筆開始(0 起算)。不能放在同一個資料夾的
-    兩筆中間(常常是「錄音 -> 分析」,中間換擺位只會讓機構白動)。
+    index = 這個擺位從 plan items 的第幾筆開始(0 起算)。任何一筆前面都可以放
+    (2026-12-21 使用者要求針對特定 SMD 放;以前限定資料夾邊界,拿掉了)。
     """
     plan = plans.load(plan_id)
     if plan is None:
@@ -848,13 +944,9 @@ def api_plan_switches(plan_id):
     switches = body.get("switches") or []
     for sw in switches:
         try:
-            i = int(sw.get("index"))
+            int(sw.get("index"))
         except (TypeError, ValueError):
             return jsonify(ok=False, error="index must be a number"), 400
-        if 0 <= i < len(items) and not switch_allowed(items, i):
-            return jsonify(ok=False, error=(
-                "Item %d is in the same folder as the one before it — a setup switch "
-                "can only go at a folder boundary" % (i + 1))), 400
     try:
         d = plans.set_switches(plan_id, switches)
     except ValueError as exc:
@@ -863,6 +955,87 @@ def api_plan_switches(plan_id):
         d.get("title"), "、".join("第 %d 筆 → %s" % (x["index"] + 1, x["name"])
                                  for x in switches_of(d.get("items"))) or "(無)"))
     return jsonify(ok=True, plan=d, plans=plans.list())
+
+
+@acqua_bp.route("/api/plans/<plan_id>/hardware", methods=["POST"])
+def api_plan_hardware(plan_id):
+    """[*] 整份換掉這個計畫的「資料夾 → 硬體設定」:{hardware: {路徑: 名稱}}。"""
+    from acqua.hwplan import clean
+    if plans.load(plan_id) is None:
+        return jsonify(ok=False, error="Plan not found"), 404
+    body = request.get_json(silent=True) or {}
+    try:
+        d = plans.set_hardware(plan_id, clean(body.get("hardware")))
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    state.log("計畫「%s」的硬體設定:%s" % (
+        d.get("title"), "、".join("%s → %s" % (p.split(" / ")[-1], n)
+                                 for p, n in (d.get("hardware") or {}).items()) or "(不切)"))
+    return jsonify(ok=True, plan=d, plans=plans.list())
+
+
+@acqua_bp.route("/api/hardware-overview")
+def api_hardware_overview():
+    """[*] 以 MMD 為單位選硬體設定用:{available, active, acqua_own}。"""
+    return _cmd("hardware_overview", timeout=60)
+
+
+@acqua_bp.route("/api/plans/<plan_id>/dut", methods=["GET", "POST"])
+def api_plan_dut(plan_id):
+    """[*] 計畫的 DUT 屬性(精靈的答案)。
+
+    GET  → {groups, scopes, variables, not_for_dut, defaults, numbers}
+    POST → {variables} 存回計畫,回同樣的東西
+
+    走 SQL 讀計畫來源專案的樹,**不碰 COM** —— 編計畫時 ACQUA 可能開著
+    別的專案,或者序列正在跑;為了填一張表就把 ACQUA 切走太粗暴。
+    開跑時 /api/run 才真的寫進 ACQUA。
+    """
+    plan = plans.load(plan_id)
+    if plan is None:
+        return jsonify(ok=False, error="Plan not found"), 404
+    if request.method == "POST":
+        body = request.get_json(silent=True) or {}
+        values = body.get("variables")
+        if not isinstance(values, dict):
+            return jsonify(ok=False, error="variables must be an object"), 400
+        plan = plans.save(plan_id=plan_id, title=plan.get("title", ""),
+                          description=plan.get("description", ""),
+                          items=plan.get("items") or [], variables=values)
+        state.log("計畫「%s」的 DUT 屬性:%s" % (
+            plan.get("title"),
+            "、".join("%s=%s" % kv for kv in values.items()) or "(清空)"))
+
+    variables = plan.get("variables") or {}
+    if state.snapshot().get("backend") == "mock":
+        groups = worker.submit("wizard_options").wait(timeout=30)
+        return jsonify(ok=True, groups=groups, scopes=state.snapshot().get("wizard_scopes"),
+                       variables=variables, not_for_dut=[], defaults=[], numbers={},
+                       plans=plans.list())
+
+    src = plan.get("source") or {}
+    server = (src.get("server") or state.snapshot().get("server")
+              or config.get("database", {}).get("server", ""))
+    if not (server and src.get("database")):
+        return jsonify(ok=True, groups=[], scopes={}, variables=variables,
+                       not_for_dut=[], defaults=[], numbers={}, plans=plans.list(),
+                       note="This plan has no source database (legacy format)")
+    from acqua.scriptwiz import pick_sources
+    from acqua.sqlcat import SqlCatalog
+    from acqua.wizard import plan_dut_report
+    cat = SqlCatalog(state)
+    if not cat.connect(server, src["database"]):
+        return jsonify(ok=False, error=f"Cannot reach {server} / {src['database']}"), 400
+    try:
+        pid = project_id_of(src.get("ctx"))
+        rows = cat.tree(project_title=src.get("project"), project_id=pid)
+        scripts = pick_sources(cat.smd_scripts(project_title=src.get("project"),
+                                               project_id=pid))
+        rep = plan_dut_report(rows, plan.get("items") or [], variables, scripts,
+                              config.get("wizard_scopes") or {})
+    except Exception as exc:                                # noqa: BLE001
+        return jsonify(ok=False, error=str(exc)[:200]), 400
+    return jsonify(ok=True, variables=variables, plans=plans.list(), **rep)
 
 
 @acqua_bp.route("/api/mos")
@@ -1241,12 +1414,13 @@ def api_results_csv():
     # setup_not_applied 這一欄是計畫書防線 ⑤ —— 匯出去的檔案也要看得出
     # 哪幾筆可能是在錯誤的位置量到的,不然只有網頁上看得到就等於沒警告。
     w.writerow(["timestamp", "smd_title", "row_id", "status", "result",
-                "retries", "setup_not_applied"])
+                "retries", "setup_not_applied", "hardware_warning", "result_source"])
     for r in snap["results"]:
         w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"])),
                     r["title"], r["row_id"], r["status"],
                     "PASS" if r["passed"] else "FAIL", r["retries"],
-                    r.get("setup_warn") or ""])
+                    r.get("setup_warn") or "", r.get("hw_warn") or "",
+                    r.get("source") or ""])
     return Response(
         "﻿" + buf.getvalue(),          # BOM,讓 Excel 正確辨識 UTF-8
         mimetype="text/csv; charset=utf-8",

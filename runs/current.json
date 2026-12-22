@@ -1,45 +1,49 @@
 {
   "state": "finished",
   "mode": "selected",
-  "comment": "setup roundtrip stage2",
-  "database": "AUTOMATION_TEST_0806",
-  "project_group": "test1",
-  "project": "test1",
-  "measurement_object": "MO1",
-  "started_at": 1794902146.1103442,
-  "updated_at": 1794902207.4738898,
+  "comment": "hw-check",
+  "database": "51_MS_Teams_Rev05_SP2",
+  "project_group": "MS Teams v5 Rev05 SP2 - Speakerphone",
+  "project": "MS Teams v5 Rev05 SP2 - Speakerphone",
+  "measurement_object": "New Measurement Object",
+  "started_at": 1797930647.4632735,
+  "updated_at": 1797931276.818152,
   "planned": [
     {
-      "row_id": 11,
-      "title": "Info HEAD acoustics Rotating Reflector (HRR I)"
+      "row_id": 3600,
+      "title": "ACQUA Input Calibration Check"
     },
     {
-      "row_id": 13,
-      "title": "New Python Script SMD"
+      "row_id": 3620,
+      "title": "Delay - Sending - speech signal"
     }
   ],
   "done": [
     {
-      "row_id": 11,
-      "title": "Info HEAD acoustics Rotating Reflector (HRR I)",
-      "status": "Done",
-      "code": 1,
-      "path": "test1",
+      "title": "ACQUA Input Calibration Check",
+      "row_id": 3600,
+      "status": "Not OK",
+      "code": 3,
+      "path": "MS Teams v5 Rev05 SP2 - Speakerphone / V5_Personal Space and Shared Space Devices - Desk Phone, Speakerphone / Test system calibration check & ambient noise in measurement room / Input/output calibration check - E2E call",
       "setup_warn": "",
-      "passed": true,
+      "hw_warn": "訊號接在麥克風通道 4,但那一組的極化電壓是關的 —— 量測會通過但數據是錯的; 訊號接在麥克風通道 2,但那一組的極化電壓是關的 —— 量測會通過但數據是錯的",
+      "source": "event",
+      "passed": false,
       "retries": 0,
-      "ts": 1794902201.518074
+      "ts": 1797930659.7371247
     },
     {
-      "row_id": 13,
-      "title": "New Python Script SMD",
+      "title": "Delay - Sending - speech signal",
+      "row_id": 3620,
       "status": "Done",
       "code": 1,
-      "path": "test1",
+      "path": "MS Teams v5 Rev05 SP2 - Speakerphone / V5_Personal Space and Shared Space Devices - Desk Phone, Speakerphone / Primary requirements over E2E call / Speakerphone E2E call - Anechoic Room tests / Preparation - set up levels",
       "setup_warn": "",
+      "hw_warn": "訊號接在麥克風通道 1,但那一組的極化電壓是關的 —— 量測會通過但數據是錯的; 訊號接在麥克風通道 2,但那一組的極化電壓是關的 —— 量測會通過但數據是錯的",
+      "source": "event",
       "passed": true,
       "retries": 0,
-      "ts": 1794902206.0255651
+      "ts": 1797931275.2429402
     }
   ]
 }

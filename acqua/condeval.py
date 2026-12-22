@@ -31,8 +31,8 @@ MS Teams 那套有 4,304 個測項,其中 754 個節點帶條件式。實際要�
 |---|---|---|
 | 0 | 等於 | `DUT_speakerphone_type == 'Personal'`(134 次) |
 | 1 | 不等於 | `DUT_connection_type != 'USB'`(2 次) |
-| 6 | 為假 / 沒設定 | `DUT_is_ANC` 空值,與 7 成對出現 |
-| 7 | 為真 | `DUT_premium_reqs`(348 次,全部空值) |
+| 6 | 為真 | `DUT_is_deskphone`:只出現在標題**不是** desk phone 的測項上(8/8)—— 是桌機就跳過 |
+| 7 | 為假 / 沒設定 | 標題含 Premium 的 696 筆全用 `DUT_premium_reqs` 7;「up to 3.5m」全用 `DUT_*_range_3.5m` 7 —— 沒勾就跳過 |
 | 2 | 大於等於 | 見下方「數值比較的推導」 |
 | 3 | 小於等於 | 同上 |
 | 4 | 小於 | 同上 |
@@ -70,6 +70,20 @@ MS Teams 那套有 4,304 個測項,其中 754 個節點帶條件式。實際要�
 其他條件(例如要求某個距離變數為真),不是語意判斷錯。
 
 wizard 設的 `DUT_*` 變數只用到 Relation 0/1/6/7,那幾個是有把握的。
+
+❌→✅ 6 / 7 原本寫反了(2026-12-22 發現)
+─────────────────────────────────────
+原本只憑「7 出現 348 次、值全是空的」就當成「為真」,沒拿標題對過。結果勾了 3.5 m
+反而把 3.5 m 的測項跳過、沒勾的距離全部要跑;使用者在 ACQUA 裡看到的正好相反
+(只有 3.5 m 是亮的)。用標題當標準答案、Action=1(成立就跳過)代入,伺服器上
+五個資料庫的結果:
+
+    標題含 Premium、條件 DUT_premium_reqs        → 696 / 696 用 7   ⟹ 7 = 沒要求就跳過 = 為假
+    標題含 3.5m / 1.5m、條件 DUT_*_range_*       → 72 / 72 用 7     ⟹ 同上
+    DUT_is_deskphone 用 6 的 8 筆,標題都不是 desk phone           ⟹ 6 = 是桌機就跳過 = 為真
+
+上面 97% 的校準只看 Personal / Shared(Relation 0),所以當時沒抓到;那剩下的 3%
+(「帶了距離條件」的 Personal 項目)其實就是這個錯。
 
 ✅ 數值比較的推導(2026-08-25,兩個資料庫共 754 筆條件式、90 個數值實例)
 ──────────────────────────────────────────────────────────────
@@ -125,8 +139,8 @@ import re
 # Relation 代碼
 REL_EQ = "0"
 REL_NE = "1"
-REL_IS_FALSE = "6"
-REL_IS_TRUE = "7"
+REL_IS_TRUE = "6"      # 見模組說明「6 / 7 原本寫反了」
+REL_IS_FALSE = "7"
 REL_GE = "2"        # >=
 REL_LE = "3"        # <=
 REL_LT = "4"        # <
@@ -248,7 +262,7 @@ def eval_node(xml: str, variables: dict):
     why = desc.join(
         "%s %s %s" % (c["var"],
                       {"0": "==", "1": "!=", "2": ">=", "3": "<=", "4": "<",
-                       "5": ">", "6": "is false", "7": "is true"}.get(
+                       "5": ">", "6": "is true", "7": "is false"}.get(
                           c["rel"], "rel" + c["rel"]),
                       c["val"] or "")
         for c in spec["conditions"])
@@ -256,57 +270,72 @@ def eval_node(xml: str, variables: dict):
     return enabled, sure, why
 
 
-def predict(tree_rows: list, variables: dict) -> dict:
-    """對整棵樹做預測。
+def run_check(tree_rows: list, row_ids, variables: dict, settable=()) -> dict:
+    """開跑前的檢查:照 ACQUA **現在**的變數,這批測項送出去會怎樣。
 
-    tree_rows 需要有:idTreeItem, Title, ItemType, LeftNode, RightNode,
-                     ConditionalExecution
+    ✅ 實測(2026-12-20,MS Teams SP3,StartSingleMeasurement 逐項送):
+       逐項送**一樣會**評估 ConditionalExecution(連同上層 MMD 的),而且
+       兩種情況都會開對話框停下來等人 —— 無人值守時整批就卡住:
 
-    ⭐ 會處理**繼承**:MMD 被停用時,底下所有 SMD 一併停用
-       —— 這點很重要,MMD 層級的條件會一次關掉整組測項。
+         條件用到的變數不存在  → 「执行条件:包含不能被評估的條件 —
+                                   Variable "HRT_available" does not exist」
+                                   (忽略并继续 / 跳过该测试 / 取消所有)
+         條件說這一筆要跳過    → 「No measurements started because no relevant
+                                   condition evaluated True.」(确定)
 
-    回傳 {"will_run": [...], "skipped": [...], "uncertain": [...],
-          "total_smds": int}
+    從最外層的資料夾往內一層一層看,第一個有結論的就算數(上層已經擋下,
+    下層的條件就不用評估了 —— 官方精靈選 Personal 時會**刪掉**收音距離的
+    變數,那些變數只出現在 Shared 資料夾裡面,上層先擋掉才說得通):
+
+      這一層要用的變數有人設得了、ACQUA 卻沒有(精靈沒回答)
+                        → excluded(why = 缺哪個),也記在 missing_settable
+                          —— 等同在 ACQUA 的對話框按「跳过该测试」,只是不用等人
+      這一層要用量測過程才會產生的值,現在還沒有
+                        → 照送,記在 missing_measured(同一批前面的測項可能會產生)
+      這一層的條件說不跑 → excluded(不是給這台受測物的)
+
+    `<Disabled>true</Disabled>` 的條件視同沒有條件。
+
+    回 {"excluded": [{row_id, number, title, why, missing?}],
+        "missing_settable": {var: [title, ...]}, "missing_measured": {...}}
     """
-    rows = sorted(tree_rows, key=lambda r: r["LeftNode"])
-    verdict = {}          # idTreeItem -> (enabled, sure, why)
-    for r in rows:
-        verdict[r["idTreeItem"]] = eval_node(r.get("ConditionalExecution"), variables)
-
+    rows = sorted(tree_rows or [], key=lambda r: r["LeftNode"])
+    by_id = {int(r["idTreeItem"]): r for r in rows}
     mmds = [r for r in rows if r["ItemType"] == "IType_MMD"]
-    will_run, skipped, uncertain = [], [], []
-
-    for r in rows:
-        if r["ItemType"] != "IType_SMD":
+    settable = set(settable or ())
+    variables = variables or {}
+    out = {"excluded": [], "missing_settable": {}, "missing_measured": {}}
+    for rid in row_ids or []:
+        node = by_id.get(int(rid))
+        if node is None:
             continue
-        own_ok, own_sure, own_why = verdict[r["idTreeItem"]]
-        enabled, sure, why = own_ok, own_sure, own_why
-
-        # 祖先只要有一個被關掉,自己就跑不了
-        if enabled:
-            for m in mmds:
-                if m["LeftNode"] < r["LeftNode"] and m["RightNode"] > r["RightNode"]:
-                    mok, msure, mwhy = verdict[m["idTreeItem"]]
-                    sure = sure and msure
-                    if not mok:
-                        enabled = False
-                        why = "上層 MMD「%s」被關閉:%s" % (
-                            (m.get("Title") or "").strip(), mwhy)
-                        break
-
-        item = {
-            "row_id": int(r["idTreeItem"]),
-            "title": (r.get("Title") or "").strip(),
-            "why": why,
-            "sure": sure,
-        }
-        (will_run if enabled else skipped).append(item)
-        if not sure:
-            uncertain.append(item)
-
-    return {
-        "will_run": will_run,
-        "skipped": skipped,
-        "uncertain": uncertain,
-        "total_smds": len(will_run) + len(skipped),
-    }
+        chain = [m for m in mmds
+                 if m["LeftNode"] < node["LeftNode"] and m["RightNode"] > node["RightNode"]]
+        chain.append(node)
+        title = (node.get("Title") or "").strip()
+        number = node.get("Number")              # ACQUA 的 SMD 編號,給畫面用
+        for n in chain:
+            xml = str(n.get("ConditionalExecution") or "")
+            spec = parse(xml)
+            if not spec or spec["disabled"]:
+                continue
+            where = "" if n is node else "上層「%s」:" % (n.get("Title") or "").strip()
+            missing = sorted({c["var"] for c in spec["conditions"]
+                              if c["var"] and c["var"] not in variables})
+            if missing:
+                need = [v for v in missing if v in settable]
+                for v in missing:
+                    bucket = "missing_settable" if v in settable else "missing_measured"
+                    out[bucket].setdefault(v, []).append(title)
+                if need:
+                    out["excluded"].append({
+                        "row_id": int(rid), "number": number, "title": title, "missing": need,
+                        "why": "%sneeds %s, which the DUT properties do not set"
+                               % (where, ", ".join(need))})
+                break                    # 評估不了這一層,更內層也就不看了
+            ok, _sure, w = eval_node(xml, variables)
+            if not ok:
+                out["excluded"].append({"row_id": int(rid), "number": number, "title": title,
+                                        "why": where + w})
+                break
+    return out

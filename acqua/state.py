@@ -129,6 +129,8 @@ class SharedState:
                     # 跑完只看摘要也要看得出有疑慮的筆數(計畫書防線 ⑤)
                     "setup_warn": sum(1 for r in self.results
                                       if r.get("setup_warn")),
+                    # 量測當下硬體條件不對(供電 / USB)—— 一樣會 PASS,一樣要看得到
+                    "hw_warn": sum(1 for r in self.results if r.get("hw_warn")),
                 },
                 "seq": self._seq,
             }
@@ -141,7 +143,7 @@ class SharedState:
         self.emit("state")
 
     def add_result(self, title, row_id, status, passed, retries=0,
-                   code=None, path=""):
+                   code=None, path="", hw_warn="", source="event"):
         """記一筆結果。
 
         `code` 是數值狀態碼:ACQUA 的 0-8,或我們自己標的負數
@@ -152,6 +154,10 @@ class SharedState:
         在這裡標是因為擺位是**送出前**判斷的 —— 結果記下來的時候,
         該筆的未套用紀錄一定已經存在。標進結果而不是讓畫面去 join,
         是為了讓它跟著 CSV、跟著 runs/current.json 一起活下來。
+
+        `hw_warn` 同理:量測進行中取樣到的硬體條件問題(見 labcore.condition_issues)。
+        `source` 是判定從哪來:"event" = ACQUA 的結果事件,"sql" = 沒收到事件、
+        從資料庫查到 ACQUA 確實存了一筆,"ours" = 我們自己標的負數碼。
         """
         with self._lock:
             warn = next((w["wanted"] for w in (self.setup_not_applied or [])
@@ -161,6 +167,8 @@ class SharedState:
                 "code": (int(code) if code is not None else None),
                 "path": path or "",
                 "setup_warn": warn,
+                "hw_warn": hw_warn or "",
+                "source": source,
                 "passed": bool(passed), "retries": retries, "ts": time.time(),
             }
             self.results.append(rec)

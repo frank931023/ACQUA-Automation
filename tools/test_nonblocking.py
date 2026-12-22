@@ -21,48 +21,23 @@
 ────
     python tools/test_nonblocking.py              跑完整輪(會真的量測)
     python tools/test_nonblocking.py --guards     只跑防呆,不啟動量測
-    python tools/test_nonblocking.py --smd 5324   指定要跑哪一項
+    python tools/test_nonblocking.py --smd <row_id>   指定要跑哪一項
+                                                  (預設:目前專案第一筆可自動執行的)
 """
 from __future__ import annotations
 
 import argparse
-import json
+import os
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-BASE = "http://127.0.0.1:5000"
+from live_client import call, pick, status            # noqa: E402
+
 RESULTS = []
-
-
-def call(path, body=None, timeout=30, raw=False):
-    """回 (http 狀態碼, 內容, 耗時秒)。連不上回 (0, 錯誤字串, 耗時)。"""
-    url = BASE + path
-    data = None
-    headers = {}
-    if body is not None:
-        data = json.dumps(body).encode()
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, headers=headers,
-                                 method="POST" if body is not None else "GET")
-    t0 = time.time()
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            txt = r.read().decode("utf-8", "replace")
-            out = txt if raw else json.loads(txt or "{}")
-            return r.status, out, time.time() - t0
-    except urllib.error.HTTPError as e:
-        txt = e.read().decode("utf-8", "replace")
-        try:
-            return e.code, json.loads(txt or "{}"), time.time() - t0
-        except Exception:                                   # noqa: BLE001
-            return e.code, txt, time.time() - t0
-    except Exception as exc:                                # noqa: BLE001
-        return 0, str(exc), time.time() - t0
 
 
 def check(name, ok, detail=""):
@@ -70,11 +45,6 @@ def check(name, ok, detail=""):
     print("   %-52s %s%s" % (name, "OK" if ok else "!! 失敗",
                              ("  " + detail) if detail else ""))
     return ok
-
-
-def status():
-    _, s, _ = call("/acqua/api/status")
-    return s if isinstance(s, dict) else {}
 
 
 # ── 防呆:這些都該被擋下來,而且要講清楚為什麼 ──────────
@@ -145,7 +115,7 @@ def test_during_run(smd):
 
     code, body, _ = call("/acqua/api/run",
                          {"row_ids": [smd], "ctx": s.get("ctx"),
-                          "run_name": "non-blocking-test"})
+                          "comment": "non-blocking-test"})
     if not check("送出執行", code == 200 and body.get("ok"),
                  "HTTP %s %s" % (code, str(body.get("error", ""))[:70])):
         return
@@ -215,8 +185,8 @@ def test_during_run(smd):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--guards", action="store_true", help="只跑防呆")
-    ap.add_argument("--smd", type=int, default=5324,
-                    help="要執行的測項 row_id（預設 5324 = Record 類)")
+    ap.add_argument("--smd", type=int, default=None,
+                    help="要執行的測項 row_id(預設:目前專案第一筆可自動執行的)")
     args = ap.parse_args()
 
     code, _, _ = call("/acqua/api/health", timeout=10)
@@ -226,7 +196,15 @@ def main():
 
     test_guards()
     if not args.guards:
-        test_during_run(args.smd)
+        smd = args.smd
+        if smd is None:
+            first = pick(status().get("smds") or [], 1)
+            if not first:
+                print("目前的專案沒有可自動執行的測項 —— 先開專案、載入測項")
+                return 1
+            smd = first[0]["row_id"]
+            print("\n   (挑了 #%s %s)" % (smd, first[0]["title"]))
+        test_during_run(smd)
 
     bad = [n for n, ok, _ in RESULTS if not ok]
     print("\n%d / %d 通過" % (len(RESULTS) - len(bad), len(RESULTS)))

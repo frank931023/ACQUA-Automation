@@ -82,7 +82,10 @@ idx = read("templates/index.html")
 check("index 用 s.ctx 當快取 key", "s.ctx !== ctxKey" in idx)
 check("ctx 變動時清空勾選", re.search(r"s\.ctx !== ctxKey[\s\S]{0,260}selected\.clear\(\)", idx) is not None)
 check("ctx 變動時清空結果對照", re.search(r"s\.ctx !== ctxKey[\s\S]{0,260}resultMap = \{\}", idx) is not None)
-check("ctx 變動時清空精靈選項", re.search(r"s\.ctx !== ctxKey[\s\S]{0,260}wizGroups = \[\]", idx) is not None)
+# DUT 屬性與精靈選項繫在專案上(別的專案的變數可能完全不同),resetDut() 一次清掉
+check("ctx 變動時清空 DUT 屬性與精靈選項",
+      re.search(r"s\.ctx !== ctxKey[\s\S]{0,260}resetDut\(\)", idx) is not None
+      and re.search(r"function resetDut\(\) \{[\s\S]{0,80}dutProps = \{\}; wizGroups = null", idx) is not None)
 
 pl = read("templates/plans.html")
 # 計畫現在可以跨資料庫執行 —— 不是「對不上就擋」,而是「先切過去再對應」。
@@ -100,7 +103,8 @@ print()
 print("=== 4b. 開跑時有聲明上下文嗎 ===")
 # 存在性檢查擋不住跨庫重疊:實測同一個 idTreeItem 在兩個庫都存在,
 # 指的卻是完全不同的測項。所以呼叫端必須聲明 ctx,由伺服器比對。
-check("index 送出 row_ids 時帶 ctx", "ctx: S.ctx" in idx)
+# 2026-12-22 起測試執行頁不再送出執行(只存計畫),執行一律在序列頁
+check("測試執行頁不再自己送出執行", "/acqua/api/run'" not in idx)
 check("plans 送出 row_ids 時帶 prepare 回來的 ctx", "ctx: prep.ctx" in pl)
 check("run 路由比對 ctx", "want_ctx != cur_ctx" in read("app.py"))
 
@@ -145,7 +149,7 @@ check("報告另存路由存在", '"/api/report/save"' in ap)
 check("另存只接受 reports/ 底下的來源",
       "src.startswith(stage" in ap)
 check("同名會先問再覆蓋", "exists=True" in ap and 'body.get("overwrite")' in ap)
-check("前端有另存視窗", 'id="repov"' in idx and "saveReport(" in idx)
+check("序列頁會把報告存到指定位置", "/acqua/api/report/save" in pl)
 check("記住上次的報告資料夾", "set_report_dir" in ap)
 
 
@@ -154,26 +158,39 @@ ap = read("app.py")
 be = read("acqua/backend_com.py")
 cs = read("acqua/constants.py")
 
-check("run_smds 收得到批次名稱", "def run_smds(self, row_ids, comment=None)" in be)
+SIG = "def run_smds(self, row_ids, comment=None, hardware=None)"
+check("run_smds 收得到批次名稱與硬體設定切換點", SIG in be)
 check("run 路由把名稱傳下去", 'comment=comment' in ap)
-check("mock 後端簽名一致",
-      "def run_smds(self, row_ids, comment=None)" in read("acqua/backend_mock.py"))
-check("前端開跑前會先問名稱", "openNameOv()" in idx and 'id="nameov"' in idx)
+check("mock 後端簽名一致", SIG in read("acqua/backend_mock.py"))
+check("run 路由照計畫算好硬體設定切換點再傳下去",
+      "hwplan.switch_points(" in ap and "hardware=hw_switches" in ap)
+check("序列頁開跑時帶計畫的硬體設定", "switches, variables, hardware}" in pl)
+check("兩個後端都在每一筆前切硬體設定、跑完切回",
+      all("self.apply_hardware(smd)" in read(f) and "self.finish_hardware()" in read(f)
+          for f in ("acqua/backend_com.py", "acqua/backend_mock.py")))
+check("序列頁開跑時帶批次名稱", 'id="seq-name"' in pl and "comment, switches" in pl)
 check("runlog 記下批次名稱", '"comment": comment' in read("acqua/runlog.py"))
 
 # 結果要帶數值狀態碼 —— 只存名稱字串沒辦法穩定分組統計
 check("結果帶 code 欄位", '"code": (int(code)' in read("acqua/state.py"))
-check("ACQUA 回報的狀態碼有記下", "code=status" in be)
+check("ACQUA 回報的狀態碼有記下", 'self._record(rid, title, status, "event")' in be)
 check("我們自標的狀態用負數(不跟 0-8 撞號)",
       "NO_RESULT = -1" in cs and "EXCEPTION = -3" in cs)
 check("狀態碼字典由後端提供", '"/api/status-codes"' in ap)
 check("字典的 passing 跟實際記錄一致",
       "(not EMEResult.is_ours(c)) and c in EMEResult.PASSING" in ap)
+from acqua.constants import EMEResult as _EME                 # noqa: E402
 check("NoResult 不再算通過",
-      '"NoResult", False, EMEResult.NO_RESULT' in be)
-check("自標狀態也寫進 runlog(不再只寫 state)", "def _record(self, smd" in be)
-check("前端有執行紀錄視窗", 'id="recov"' in idx and "renderRecords" in idx)
-check("紀錄可按狀態碼展開看是哪些 SMD", "rcGroups(" in idx and "rc-items" in idx)
+      not _EME.is_pass(_EME.NO_RESULT) and "EMEResult.NO_RESULT, \"ours\")" in be)
+# 所有結果(事件、資料庫、自標)都走同一支 _record,它同時寫 state 與 runlog
+check("自標狀態也寫進 runlog(不再只寫 state)",
+      be.count("self.state.add_result(") == 1 and "rl.record(rec)" in be)
+check("沒收到事件時先查資料庫再記 NoResult",
+      "_db_result_after(" in be and '"sql")' in be)
+_rec = read("templates/_records.html")
+check("序列頁有執行紀錄視窗(共用 _records)", 'id="recov"' in _rec and "renderRecords" in _rec
+      and "{% include '_records.html' %}" in pl)
+check("紀錄可按狀態碼展開看是哪些 SMD", "rcGroups(" in _rec and "rc-items" in _rec)
 
 check("清除殘留路由存在", '"/api/clear-run"' in ap)
 check("能分辨真忙與殘留旗標", "def busy(self)" in read("acqua/worker.py"))
@@ -182,9 +199,10 @@ check("清除殘留放在側邊欄的 drawer",
       'id="drw-clear"' in read("templates/_nav.html")
       and "/acqua/api/clear-run" in read("templates/_nav.html"))
 
-# 三個點只該出現在需人工的測項 —— 其他測項沒有精靈可設定
-check("三個點只給需人工的測項",
-      "${s.manual ? `<button class=" + chr(34) + "dots" + chr(34) in idx)
+# 三個點只該出現在讀得到題目的精靈上 —— 其他測項(包括只會開訊息框的)沒有東西可設定
+check("三個點只給有題目的精靈",
+      "${wiz ? `<button class=" + chr(34) + "dots" + chr(34) in idx
+      and "s.kind === 'manual' && (wizScopes[s.title] || []).length" in idx)
 
 
 print("=== 9. 跨資料庫執行序列 ===")
