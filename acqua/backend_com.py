@@ -33,8 +33,14 @@
 import time
 
 from .backend_base import AcquaBackend
-from .constants import (PROGID_ACQUA, EMEEventType, EMEResult, EVariableState,
-                        EVariableType)
+from .constants import (
+    PROGID_ACQUA,
+    EMEEventType,
+    EMEResult,
+    EVariableState,
+    EVariableType,
+)
+from .errors import best_effort
 
 
 class _Events:
@@ -159,12 +165,14 @@ class ComBackend(AcquaBackend):
         #: 這一筆量測進行中取樣到的硬體條件問題(labcore.condition_issues),
         #: 記結果時焊進去。每筆送出前清空。
         self._hw_issues = []
+        self._window_issues = []       # 這一筆量測中沒人處理、被收掉的視窗(監看執行緒寫入)
 
     # ── 生命週期 ────────────────────────────────────
     def initialize(self):
+        import struct
+
         import pythoncom
         import win32com.client
-        import struct
 
         self._pythoncom = pythoncom
         bits = struct.calcsize("P") * 8
@@ -220,10 +228,8 @@ class ComBackend(AcquaBackend):
         # 先把視窗監看器收掉 —— 不然它會繼續關 ACQUA 的對話框
         w = getattr(self, "_watcher", None)
         if w:
-            try:
+            with best_effort("關閉視窗監看器"):
                 w.stop()
-            except Exception:                               # noqa: BLE001
-                pass
             self._watcher = None
         self.app = None
         self.project = None
@@ -321,20 +327,23 @@ class ComBackend(AcquaBackend):
         desc = EMEResult.describe(code)
         # 只顯示說明文件的測項不量訊號 —— 那段時間的供電 / USB 狀態跟它無關
         hw = "" if self.is_document(rid) else "; ".join(self._hw_issues)
+        win = "; ".join(self._window_issues)
         rec = self.state.add_result(title, rid, desc, passed, code=code,
-                                    path=self._path_of(rid), hw_warn=hw, source=source)
+                                    path=self._path_of(rid), hw_warn=hw,
+                                    window_warn=win, source=source)
         rl = self.state.runlog
         if rl:
-            try:
+            # 執行紀錄寫不進去 = 中斷後「接續跑」會少這一筆;量測本身不受影響
+            with best_effort("把這一筆寫進執行紀錄 runs/current.json "):
                 rl.record(rec)
-            except Exception:                               # noqa: BLE001
-                pass
         if code >= 0:
             self.state.log(f"    → {'PASS' if passed else 'FAIL'}({desc})"
                            + ("  [資料庫]" if source == "sql" else ""),
                            "info" if passed else "error")
         if hw:
             self.state.log(f"    ⚠️ 量測條件有問題,這筆數據不可信:{hw}", "warn")
+        if win:
+            self.state.log(f"    ⚠️ 量測中 ACQUA 跳出要人處理的視窗,這筆有問題:{win}", "warn")
         return rec
 
     def _path_of(self, row_id):
@@ -458,16 +467,16 @@ class ComBackend(AcquaBackend):
 
         try:
             self._wait_until(arrived, timeout=300, what=f"專案切換到 {want}")
-        except Exception:                           # noqa: BLE001
+        except Exception as exc:                    # noqa: BLE001
             got = ""
             try:
                 got = str(self.app.SelectedProject.Title).strip()
-            except Exception:                       # noqa: BLE001
+            except Exception:                       # noqa: BLE001 — 只是補充說明,讀不到就不講
                 pass
             raise RuntimeError(
                 f"ACQUA 沒有切到「{project}」"
                 + (f",目前仍是「{got}」" if got else "")
-                + " —— 請到 ACQUA 視窗看看有沒有對話框在等人")
+                + " —— 請到 ACQUA 視窗看看有沒有對話框在等人") from exc
 
         self.project = self.app.SelectedProject     # ⭐ 現在才是 IProjectSelected
         self.state.set(open_group=group, open_project=str(self.project.Title))
@@ -624,35 +633,13 @@ class ComBackend(AcquaBackend):
         except Exception:                                   # noqa: BLE001
             return None
 
-    def _reset_context(self, scope, reason):
-        """上下文變了 —— 把繫於舊上下文的所有東西一次作廢。
-
-        這是唯一該做這件事的地方。以前是各個函式各自記得清誰,結果每加一個
-        狀態欄位就多一個漏網的機會(2026-08-21 就是這樣載到舊庫的測項)。
-        名單在 acqua/context.py,那裡有檢查程式看守。
-
-        scope: "database" 換資料庫 / "project" 換專案
-        """
-        from . import context as _ctx
-        fields = (_ctx.DATABASE_SCOPED if scope == "database"
-                  else _ctx.PROJECT_SCOPED)
+    def _drop_context_objects(self, scope):
+        """作廢上下文時(見 backend_base._reset_context)要丟掉的 COM 物件與快取。"""
         if scope == "database":
             self.project = None      # 舊庫的 COM 專案物件已無意義
             self.sql = None          # SQL 目錄綁在舊庫,絕不能留
         self.mo = None
         self._pdata = None           # 樹與腳本的快取綁在舊專案
-        self.script_reasons = None
-        self.state.set(ctx=None, **_ctx.clear_values(fields))
-        self.state.log("[上下文] %s —— 已作廢 %d 項衍生資料"
-                       % (reason, len(fields)), "warn")
-
-    def _update_context(self):
-        """重算並公布目前的上下文 key。"""
-        from . import context as _ctx
-        key = _ctx.context_key(self.state.server, self.state.database,
-                               self._project_id())
-        self.state.set(ctx=key)
-        return key
 
     def resolve_items(self, items, expect_fingerprint=None, same_ctx=False):
         """把計畫裡存的測項對應到「目前這個專案」的 row_id。
@@ -1318,12 +1305,10 @@ class ComBackend(AcquaBackend):
     def _sample_hw(self):
         """量測中取樣一次硬體條件,新的問題加進 _hw_issues。不丟例外。"""
         from . import labcore
-        try:
+        with best_effort("量測中檢查硬體條件(labCORE)"):
             for issue in labcore.condition_issues():
                 if issue not in self._hw_issues:
                     self._hw_issues.append(issue)
-        except Exception:                                   # noqa: BLE001
-            pass
 
     def _db_result_after(self, rid, watermark):
         """這一筆送出後,資料庫裡有沒有多一筆結果?有就回 EMEResult 碼,沒有回 None。
@@ -1374,191 +1359,126 @@ class ComBackend(AcquaBackend):
             time.sleep(0.05)
         return False
 
-    def run_smds(self, row_ids, comment=None, hardware=None):
-        """⭐ 唯一的執行入口:逐項執行勾選的測項(StartSingleMeasurement)。
-
-        hardware = {row_id: 硬體設定名稱}:這一筆送出前切到這一組(以 MMD 為單位,
-        由 /api/run 照計畫算好,見 acqua/hwplan.py)。
-
-        你勾什麼跑什麼,順序由你決定,**可以真的中止**。不用 StartMeasurements
-        整批交給 ACQUA:那條路沒辦法排除任何項目,互動精靈一定會跳出來等人
-        (理由見 README「逐項送,而不是整批交給 ACQUA」)。
-
-        中止之所以在這裡有效:排隊的是 Python 的 for 迴圈,
-        不送下一筆就停了 —— 不需要 ACQUA 配合。
-        """
+    # ── 逐項執行 ─────────────────────────────────────
+    # 流程(中止、暫停、擺位、硬體設定、執行紀錄、收尾摘要)在 backend_base.run_smds,
+    # 兩個後端共用。這裡只有 ACQUA 特有的三段:準備一批、量一筆、收尾。
+    #
+    # 為什麼逐項送(StartSingleMeasurement)而不用 StartMeasurements 整批交給 ACQUA:
+    # 那條路沒辦法排除任何項目,互動精靈一定會跳出來等人(見 README)。
+    def _begin_batch(self, row_ids, comment):
         if self.project is None or self.mo is None:
             raise RuntimeError("尚未開啟專案或選定量測物件")
-
         # ⭐ 最後一道閘 —— 理由見 acqua/context.py。
         #    寧可在這裡明白擋下,也不要讓它安靜地跑到別的專案的測項。
         self._assert_rows_in_project(row_ids)
 
         run_cfg = self.config.get("run", {})
-        use_mmd = bool(run_cfg.get("use_mmd_settings", True))
-        # 這一批的名字。傳進 StartSingleMeasurement 的 ResultComment,
-        # ACQUA 會存成每筆結果的 Description —— 也就是你們在 ACQUA 裡看到的
-        # run 名稱(實測:同一批的每一筆都拿到同一個字串)。
-        result_comment = (str(comment).strip() if comment
-                          else str(run_cfg.get("result_comment", "")))
-        timeout = float(run_cfg.get("item_timeout_sec", 900))
-
         by_id = {s["row_id"]: s for s in self.state.smds}
         targets = [by_id.get(r, {"row_id": r, "title": f"SMD #{r}"}) for r in row_ids]
-        total = len(targets)
-
-        watcher = self._start_watcher()
         self._per_item = True
-        self._batch_total = total
+        self._batch_total = len(targets)
         self._batch_index = 0
+        return {
+            "targets": targets,
+            # 這一批的名字。傳進 StartSingleMeasurement 的 ResultComment,ACQUA 會存成
+            # 每筆結果的 Description —— 也就是 ACQUA 裡看到的 run 名稱
+            # (實測:同一批的每一筆都拿到同一個字串)。
+            "comment": (str(comment).strip() if comment
+                        else str(run_cfg.get("result_comment", ""))),
+            "use_mmd": bool(run_cfg.get("use_mmd_settings", True)),
+            "timeout": float(run_cfg.get("item_timeout_sec", 900)),
+            "watcher": self._start_watcher(),
+        }
 
-        self.state.clear_results()
-        self.state.set(running=True, cancel_requested=False, paused=False, current=None)
-        self.begin_hardware(hardware)
-        hw = self.active_hardware_setting()
-        self.state.log(f"=== 開始逐項執行:共 {total} 筆 ===")
-        self.state.log(f"    這批的名稱:{result_comment or '(未命名)'}")
-        self.state.log(f"    硬體設定:{hw or '(讀不到)'}"
-                       + (f"(這一批會切 {len(hardware)} 次)" if hardware else ""))
+    def _item_started(self, index, smd):
+        self._batch_index = index + 1
+        self._last_result = None
+        self._measuring_done = False
+        self._meas_started = False
+        self._current_row_id = smd["row_id"]
+        self._hw_issues = []
+        self._window_issues = []
 
-        rl = self.state.runlog
-        if rl:
-            rl.start(mode="selected", comment=result_comment,
-                     database=self.state.database,
-                     project_group=self.state.open_group,
-                     project=self.state.open_project,
-                     measurement_object=self.state.measurement_object,
-                     planned=[{"row_id": s["row_id"], "title": s["title"]}
-                              for s in targets])
+    def _end_batch(self, batch):
+        if batch.get("watcher"):
+            batch["watcher"].stop()
+        self._per_item = False
 
-        stopped = False
+    #: ACQUA 回「busy」時最多送幾次(每次之間等它閒下來)
+    _SEND_ATTEMPTS = 6
+
+    def _measure_one(self, index, smd, batch):
+        if self.hardware_issue():
+            self._hw_issues.append(self.hardware_issue())
+        total, timeout = len(batch["targets"]), batch["timeout"]
+        # ⚠️ 單筆出錯**不能**拖垮整批。
+        #    實測(2026-08-21):第 11 筆送出時 ACQUA 丟 "Acqua is busy.",
+        #    例外一路往上炸,剩下的測項全部沒跑(送 12 只跑了 10)。
         try:
-            for i, smd in enumerate(targets):
-                # ── 真正的中止:不送下一筆就結束了 ──
-                if self.state.cancel_requested:
-                    self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
-                    stopped = True
-                    break
+            # 送出前先確認 ACQUA 閒著 —— 被拒絕再重試代價高很多
+            self._settle()
+            # 送出前資料庫裡最新的那一筆 —— 沒收到結果事件時拿來比對
+            watermark = self._db_watermark(smd["row_id"])
+            if not self._send(smd, batch):
+                self.state.log("    ✗ ACQUA 持續忙碌,跳過這一筆", "error")
+                self._record(smd["row_id"], smd["title"], EMEResult.BUSY, "ours")
+                return False
 
-                # ── 暫停:停在兩筆之間,不影響已送出的那筆 ──
-                while self.state.paused and not self.state.cancel_requested:
-                    self.pump()
-                    time.sleep(0.1)
-                if self.state.cancel_requested:
-                    self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
-                    stopped = True
-                    break
+            finished = self._wait_item(smd["title"], timeout)
+            if self._last_result is None:
+                self._record_without_event(smd, watermark)
 
-                self._batch_index = i + 1
-                self._last_result = None
-                self._measuring_done = False
-                self._meas_started = False
-                self.state.set(current={"title": smd["title"],
-                                        "index": i + 1, "total": total})
-                self.state.log(f"[{i + 1}/{total}] {smd['title']}")
+            # 逾時而且 ACQUA 還卡在這一筆:後面的送進去只會一路 "busy",
+            # 整晚變成一串假的 Busy 紀錄。停下來,把卡在哪講清楚。
+            if not finished and self._still_measuring():
+                waiting = [w["title"] for w in (self._watcher.snapshot()
+                                                if self._watcher else [])]
+                self.state.log(
+                    f"■ ACQUA 等了 {timeout:.0f} 秒還在「{smd['title']}」上"
+                    + (f"(有視窗在等人:{'、'.join(waiting)})" if waiting else "")
+                    + f" —— 後面 {total - index - 1} 筆不送了。請到 ACQUA 處理後重跑",
+                    "error")
+                return True
+        except Exception as exc:                    # noqa: BLE001 — 記成這一筆的錯誤,整批繼續
+            self.state.log(f"    ✗ 這一筆出錯:{self._explain_com_error(exc)}", "error")
+            self._record(smd["row_id"], smd["title"], EMEResult.EXCEPTION, "ours")
+        return False
 
-                self._current_row_id = smd["row_id"]
-                self._hw_issues = []
+    def _send(self, smd, batch) -> bool:
+        """StartSingleMeasurement。ACQUA 回 busy 就等它閒下來重送(有限次數)。
+        送出成功回 True;一直 busy 回 False;其他錯誤往上丟(記成這一筆的錯誤)。"""
+        for attempt in range(self._SEND_ATTEMPTS):
+            try:
+                # 簽章以 TypeLib 為準,比 CHM 多一個 ResultComment
+                self.project.StartSingleMeasurement(
+                    smd["row_id"], batch["use_mmd"], self.mo.Title, batch["comment"])
+                return True
+            except Exception as exc:                # noqa: BLE001 — 只吞 busy,其他照丟
+                if "busy" not in str(exc).lower():
+                    raise
+                self.state.log(f"    ACQUA 還在忙,等它閒下來再重送"
+                               f"({attempt + 1}/{self._SEND_ATTEMPTS})", "warn")
+                self._settle(need=1.5, limit=20.0)
+        return False
 
-                # ── 擺位:需要的話先把機構移到位 ──
-                # 鉤子由 app.py 掛上(見 backend_base.before_item)。
-                self.run_before_item(smd)
-                if self.state.cancel_requested:     # 等換擺位的時候按了 Stop
-                    self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
-                    stopped = True
-                    break
-                # ── 硬體設定:跨進要換的資料夾(MMD)就切,讀回比對 ──
-                self.apply_hardware(smd)
-                if self.hardware_issue():
-                    self._hw_issues.append(self.hardware_issue())
-
-                # ⚠️ 單筆出錯**不能**拖垮整批。
-                #    實測(2026-08-21):第 11 筆送出時 ACQUA 丟 "Acqua is busy.",
-                #    例外一路往上炸,剩下的測項全部沒跑(送 12 只跑了 10)。
-                try:
-                    # ── 送出。ACQUA 可能還在收尾,忙就等一下重送 ──
-                    # 送出前先確認 ACQUA 閒著 —— 被拒絕再重試代價高很多
-                    self._settle()
-                    # 送出前資料庫裡最新的那一筆 —— 沒收到結果事件時拿來比對
-                    watermark = self._db_watermark(smd["row_id"])
-                    sent = False
-                    for attempt in range(6):
-                        try:
-                            # 簽章以 TypeLib 為準,比 CHM 多一個 ResultComment
-                            self.project.StartSingleMeasurement(
-                                smd["row_id"], use_mmd, self.mo.Title, result_comment)
-                            sent = True
-                            break
-                        except Exception as exc:            # noqa: BLE001
-                            if "busy" not in str(exc).lower():
-                                raise
-                            self.state.log(
-                                f"    ACQUA 還在忙,等它閒下來再重送({attempt + 1}/6)",
-                                "warn")
-                            self._settle(need=1.5, limit=20.0)
-
-                    if not sent:
-                        self.state.log("    ✗ ACQUA 持續忙碌,跳過這一筆", "error")
-                        self._record(smd["row_id"], smd["title"], EMEResult.BUSY, "ours")
-                        continue
-
-                    finished = self._wait_item(smd["title"], timeout)
-
-                    if self._last_result is None:
-                        # 沒收到結果事件。事件有時就是不發(見 _wait_item),所以先問
-                        # 資料庫:ACQUA 真的存了一筆新結果,就照它的判定記。
-                        code = self._db_result_after(smd["row_id"], watermark)
-                        if code is not None:
-                            self.state.log("    沒收到結果事件,但資料庫裡有這一筆的新結果"
-                                           " —— 照資料庫記", "warn")
-                            self._record(smd["row_id"], smd["title"], code, "sql")
-                        else:
-                            # 真的沒有結果:被取消、純文件的 Info、或卡住。原因看上面
-                            # ACQUA 自己的訊息。⚠️ 不能算通過 —— 「沒有結果」是「不知道」
-                            # (以前記成 passed=True,2026-08-21 那批虛高 28 筆)。
-                            self.state.log("    → ACQUA 沒有回報結果,資料庫也沒有新的一筆"
-                                           " —— 這一筆沒有量到", "warn")
-                            self._record(smd["row_id"], smd["title"],
-                                         EMEResult.NO_RESULT, "ours")
-
-                    # 逾時而且 ACQUA 還卡在這一筆:後面的送進去只會一路 "busy",
-                    # 整晚變成一串假的 Busy 紀錄。停下來,把卡在哪講清楚。
-                    if not finished and self._still_measuring():
-                        waiting = [w["title"] for w in (self._watcher.snapshot()
-                                                        if self._watcher else [])]
-                        self.state.log(
-                            f"■ ACQUA 等了 {timeout:.0f} 秒還在「{smd['title']}」上"
-                            + (f"(有視窗在等人:{'、'.join(waiting)})" if waiting else "")
-                            + f" —— 後面 {total - i - 1} 筆不送了。請到 ACQUA 處理後重跑",
-                            "error")
-                        stopped = True
-                        break
-                except Exception as exc:                    # noqa: BLE001
-                    self.state.log(
-                        f"    ✗ 這一筆出錯:{self._explain_com_error(exc)}", "error")
-                    self._record(smd["row_id"], smd["title"], EMEResult.EXCEPTION, "ours")
-        finally:
-            if watcher:
-                watcher.stop()
-            # 監看器收掉了,畫面上還掛著的「在等人」視窗已經沒辦法從網頁回答
-            self.state.set(running=False, current=None, progress=None, paused=False,
-                           blocking_window=None)
-            self._per_item = False
-            self.finish_hardware()
-            if rl:
-                rl.finish(canceled=stopped)
-            warn = self.log_setup_warnings()
-            hw = self.log_hw_warnings()
-            snap = self.state.snapshot()["summary"]
-            self.state.log(
-                f"=== 結束:{snap['passed']} PASS / {snap['failed']} FAIL"
-                + (f" ・ ⚠️ {warn} 筆擺位未套用" if warn else "")
-                + (f" ・ ⚠️ {hw} 筆硬體條件不對" if hw else "") + " ===")
+    def _record_without_event(self, smd, watermark):
+        """沒收到結果事件。事件有時就是不發(見 _wait_item),所以先問資料庫:
+        ACQUA 真的存了一筆新結果,就照它的判定記。"""
+        code = self._db_result_after(smd["row_id"], watermark)
+        if code is not None:
+            self.state.log("    沒收到結果事件,但資料庫裡有這一筆的新結果 —— 照資料庫記", "warn")
+            self._record(smd["row_id"], smd["title"], code, "sql")
+            return
+        # 真的沒有結果:被取消、純文件的 Info、或卡住。原因看上面 ACQUA 自己的訊息。
+        # ⚠️ 不能算通過 —— 「沒有結果」是「不知道」
+        # (以前記成 passed=True,2026-08-21 那批虛高 28 筆)。
+        self.state.log("    → ACQUA 沒有回報結果,資料庫也沒有新的一筆 —— 這一筆沒有量到", "warn")
+        self._record(smd["row_id"], smd["title"], EMEResult.NO_RESULT, "ours")
 
     def _start_watcher(self):
         """啟動視窗監看器:跑的期間自動處理 ACQUA 跳出來的對話框,見 acqua/winwatch.py。"""
         try:
-            from .winwatch import WindowWatcher, DEFAULT_RULES
+            from .winwatch import DEFAULT_RULES, WindowWatcher
         except Exception as exc:                            # noqa: BLE001
             self.state.log(f"視窗監看器載入失敗:{exc}", "warn")
             return None
@@ -1575,7 +1495,17 @@ class ComBackend(AcquaBackend):
                 "message": first.get("message", ""), "waiting": len(pending),
             })
 
-        w = WindowWatcher(rules=rules, log=self.state.log, on_change=on_change)
+        def on_give_up(info):
+            # 監看執行緒上呼叫:只動 list,不碰 COM。量測那一側記結果時讀
+            msg = " ".join((info.get("message") or "").split())
+            self._window_issues.append(
+                f"[{info['title']}] {msg[:160]}".strip()
+                + (f"(已按「{info['pressed']}」)" if info.get("pressed") else "(已關閉)"))
+
+        grace = self.config.get("run", {}).get("unanswered_window_sec", 60)
+        w = WindowWatcher(rules=rules, log=self.state.log, on_change=on_change,
+                          ask_grace=None if grace is None else float(grace),
+                          on_give_up=on_give_up)
         self._watcher = w
         return w.start()
 

@@ -59,6 +59,7 @@ _FAKE_TREE = {
     },
 }
 
+#: 沒在 config 的 "mock" 區塊指定時的預設:失敗率、每筆幾秒(最小, 最大)
 _MOCK_FAIL_RATE = 0.18
 _MOCK_SECONDS_PER_SMD = (0.8, 2.2)
 
@@ -92,7 +93,11 @@ class MockBackend(AcquaBackend):
         if not database:
             self.state.log("資料庫名稱是空的", "error")
             return False
+        prev = self.state.database
         self.state.set(connected=True, server=server, database=database)
+        self._reset_context("database", ("資料庫由 %s 換成 %s" % (prev, database)) if prev
+                            else ("連線至 %s" % database))
+        self._update_context()
         self.state.log(f"【模擬模式】已連線 {server} / {database}")
         return True
 
@@ -114,8 +119,18 @@ class MockBackend(AcquaBackend):
 
     def open_project(self, group, project):
         time.sleep(0.5)
-        self.state.set(open_group=group, open_project=project, measurement_object=None, smds=[])
+        if project not in _FAKE_TREE.get(group, {}):
+            raise RuntimeError(f"找不到專案:{group} / {project}")
+        self._reset_context("project", "切換專案至 %s" % project)
+        self.state.set(open_group=group, open_project=project)
+        self._update_context()
         self.state.log(f"已開啟專案:{group} / {project}")
+
+    def _project_id(self):
+        """模擬的 idProject:專案在假樹裡的順序(穩定、每個專案不同)。"""
+        names = [(g, p) for g, ps in _FAKE_TREE.items() for p in ps]
+        key = (self.state.open_group, self.state.open_project)
+        return names.index(key) + 1 if key in names else None
 
     def select_measurement_object(self, title, create_if_missing=True):
         key = (self.state.open_group, self.state.open_project)
@@ -169,88 +184,47 @@ class MockBackend(AcquaBackend):
         """模擬模式沒有真的資料庫,一律放行。"""
         return True
 
-    def run_smds(self, row_ids, comment=None, hardware=None):
-        """逐項執行(模擬)。中止/暫停、切擺位、切硬體設定的語意跟真機一致。"""
+    # ── 逐項執行:流程在 backend_base.run_smds,這裡只實作「一筆怎麼量」──
+    # ⚠️ 不模擬重試與「失敗即停」—— 真機那條路已經沒有了(ByRef 回傳送不到
+    #    ACQUA,REDO_THIS 無效)。mock 的行為必須跟真機一致,否則測起來會給錯誤的信心。
+    def _begin_batch(self, row_ids, comment):
         by_id = {s["row_id"]: s for s in self.state.smds}
-        targets = [by_id[r] for r in row_ids if r in by_id]
-        total = len(targets)
-        # ⚠️ 不模擬重試與「失敗即停」——
-        #    真機那條路已經沒有了(ByRef 回傳送不到 ACQUA,REDO_THIS 無效)。
-        #    mock 的行為必須跟真機一致,否則測起來會給錯誤的信心。
-        self._attempts = {}
-        self.state.clear_results()
-        self.state.set(running=True, cancel_requested=False)
-        self.state.log(f"=== 開始:共 {total} 筆測項(模擬)===")
-        self.begin_hardware(hardware)
+        run_cfg = self.config.get("run", {})
+        return {"targets": [by_id[r] for r in row_ids if r in by_id],
+                "comment": (str(comment).strip() if comment
+                            else str(run_cfg.get("result_comment", "")))}
 
-        rl = self.state.runlog
-        if rl:
-            rl.start(mode="selected", comment=comment or "",
-                     database=self.state.database,
-                     project_group=self.state.open_group,
-                     project=self.state.open_project,
-                     measurement_object=self.state.measurement_object,
-                     planned=[{"row_id": s["row_id"], "title": s["title"]}
-                              for s in targets])
-
-        i = 0
-        while i < total:
+    def _measure_one(self, index, smd, batch):
+        """假裝量:照 config 的 mock.seconds_per_smd 停一下,照 mock.fail_rate 判 PASS / FAIL。"""
+        lo, hi = self._mock_cfg("seconds_per_smd", _MOCK_SECONDS_PER_SMD)
+        duration = self._rng.uniform(float(lo), float(hi))
+        steps = 8
+        for s in range(steps):
             if self.state.cancel_requested:
-                self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
                 break
-            while self.state.paused and not self.state.cancel_requested:
-                time.sleep(0.1)
-            if self.state.cancel_requested:
-                self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
-                break
+            time.sleep(duration / steps)
+            self.state.set(progress={"text": smd["title"], "value": s + 1, "total": steps})
+        passed = self._rng.random() > float(self._mock_cfg("fail_rate", _MOCK_FAIL_RATE))
+        rec = self.state.add_result(smd["title"], smd["row_id"],
+                                    "MEAS_DONE_OK" if passed else "MEAS_DONE_NOT_OK",
+                                    passed, 0, hw_warn=self.hardware_issue())
+        if self.state.runlog:
+            self.state.runlog.record(rec)
+        self.state.log(f"    → {'PASS' if passed else 'FAIL'}", "info" if passed else "error")
+        return False
 
-            smd = targets[i]
-            attempt = 0
-            self.state.set(current={"title": smd["title"], "index": i + 1, "total": total})
-            self.state.log(f"[{i + 1}/{total}] 量測中:{smd['title']}")
-
-            # 擺位鉤子在模擬模式也要跑 —— 不然整條擺位流程只能上真機才驗得到
-            self.run_before_item(smd)
-            if self.state.cancel_requested:         # 等換擺位的時候按了 Stop
-                self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
-                break
-            self.apply_hardware(smd)
-
-            # 模擬量測期間的進度回報
-            duration = self._rng.uniform(*_MOCK_SECONDS_PER_SMD)
-            steps = 8
-            for s in range(steps):
-                if self.state.cancel_requested:
-                    break
-                time.sleep(duration / steps)
-                self.state.set(progress={"text": smd["title"], "value": s + 1, "total": steps})
-
-            passed = self._rng.random() > _MOCK_FAIL_RATE
-            status = "MEAS_DONE_OK" if passed else "MEAS_DONE_NOT_OK"
-
-            rec = self.state.add_result(smd["title"], smd["row_id"], status,
-                                        passed, attempt, hw_warn=self.hardware_issue())
-            if rl:
-                rl.record(rec)
-            self.state.log(f"    → {'PASS' if passed else 'FAIL'}",
-                           "info" if passed else "error")
-
-            i += 1
-
-        self.state.set(running=False, current=None, progress=None)
-        self.finish_hardware()
-        if rl:
-            rl.finish(canceled=self.state.cancel_requested)
-        warn = self.log_setup_warnings()
-        snap = self.state.snapshot()["summary"]
-        self.state.log(
-            f"=== 結束:{snap['passed']} PASS / {snap['failed']} FAIL"
-            + (f" ・ ⚠️ {warn} 筆擺位未套用" if warn else "") + " ===")
+    def _mock_cfg(self, key, default):
+        """模擬的行為參數(config.json 的 "mock" 區塊;測試用它讓結果可預期)。"""
+        return (self.config.get("mock") or {}).get(key, default)
 
     def create_report(self, output_path, selection_type, result_index=0,
                       settle_timeout=600):
-        time.sleep(0.5)
+        """跟真機一樣在 output_path 留下一個檔(內容是說明文字),後面的「另存」流程才測得到。"""
+        time.sleep(float(self._mock_cfg("report_seconds", 0.5)))
+        with open(output_path, "w", encoding="utf-8") as f:
+            f.write("MOCK REPORT - no ACQUA, no measurement data" + chr(10))
         self.state.log(f"【模擬模式】已「產生」報告:{output_path}(selection_type={selection_type})")
+        return output_path                  # 跟真機一樣回報告的實際路徑
 
     # ── ⭐ 混合模式:變數驅動 ────────────────────────
     def list_variables(self):
@@ -423,7 +397,8 @@ class MockBackend(AcquaBackend):
                 for i, s in enumerate(self.state.smds or [])]
         scripts = {}
         if os.path.exists(path):
-            src = open(path, encoding="utf-8").read()
+            with open(path, encoding="utf-8") as f:
+                src = f.read()
             scripts = {r["idTreeItem"]: {"file": "dut_meas_wizard.py", "source": src}
                        for r in rows if r["Title"] == "DUT & Measurement Wizard"}
         groups, scopes = build_wizard(rows, scripts, self.config.get("wizard_scopes") or {})

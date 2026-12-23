@@ -7,6 +7,7 @@
 所有方法都只會在 COM 工作執行緒上被呼叫,實作時不需要自己加鎖
 (除了讀取 state.cancel_requested,那是別的執行緒寫的,但 bool 讀取是安全的)。
 """
+import time
 from abc import ABC, abstractmethod
 
 from .state import SharedState
@@ -76,9 +77,9 @@ class AcquaBackend(ABC):
         這些變數會被專案樹的 ConditionalExecution 讀取,決定哪些 SMD 會被執行。
         """
 
+    @abstractmethod
     def delete_variables(self, names) -> int:
         """刪掉 ACQUA 變數(官方精靈把灰掉的那一題的變數刪掉,我們照做)。回傳刪了幾個。"""
-        return 0
 
     def apply_dut_props(self, values: dict) -> dict:
         """⭐ 開跑前把計畫的 DUT 屬性寫進 ACQUA,寫完讀回來比對。
@@ -128,17 +129,101 @@ class AcquaBackend(ABC):
     def predict_run_set(self, variables: dict) -> dict:
         """不啟動量測,預測這組變數會跑哪些測項。"""
 
-    @abstractmethod
-    def run_smds(self, row_ids: list) -> None:
-        """⭐ 唯一的執行入口:逐項執行指定的測項(StartSingleMeasurement)。
+    # ── ⭐ 逐項執行:兩個後端共用同一條流程 ─────────────────
+    #
+    # 以前 mock 與 COM 各寫一份迴圈(中止、暫停、擺位、硬體設定、執行紀錄、
+    # 收尾摘要),mock 的註解還寫著「行為必須跟真機一致」—— 但沒有東西保證,
+    # 而且 mock 那份少了 finally:中途出例外 running 會卡在 True,之後每一批
+    # 都被擋「A run is already in progress」。現在流程只有這一份,後端只實作
+    # 「這一批怎麼準備 / 一筆怎麼量 / 怎麼收尾」三個鉤子。
+    def run_smds(self, row_ids, comment=None, hardware=None) -> None:
+        """⭐ 唯一的執行入口:逐項執行指定的測項。
 
-        實作必須:
-          - 每一輪檢查 self.state.cancel_requested(中止)與 self.state.paused(暫停)
-          - 等待時持續呼叫 self.pump()
-          - 每筆結果呼叫 self.state.add_result(...)
-
-        中止在這裡是**真的中止** —— 排隊的是 Python 迴圈,不送下一筆就停了。
+        hardware = {row_id: 硬體設定名稱}(以 MMD 為單位,見 acqua/hwplan.py)。
+        中止是**真的中止** —— 排隊的是 Python 迴圈,不送下一筆就停了;
+        在途的那一筆會跑完。暫停停在兩筆之間。
         """
+        batch = self._begin_batch(row_ids, comment)          # 不合法在這裡丟,什麼都還沒動
+        targets = batch["targets"]
+        total = len(targets)
+        self.state.clear_results()
+        self.state.set(running=True, cancel_requested=False, paused=False, current=None)
+        stopped = False
+        rl = self.state.runlog
+        try:
+            self.begin_hardware(hardware)
+            hw = self.active_hardware_setting()
+            self.state.log(f"=== 開始逐項執行:共 {total} 筆 ===")
+            self.state.log(f"    這批的名稱:{batch['comment'] or '(未命名)'}")
+            self.state.log(f"    硬體設定:{hw or '(讀不到)'}"
+                           + (f"(這一批會切 {len(hardware)} 次)" if hardware else ""))
+            if rl:
+                rl.start(mode="selected", comment=batch["comment"],
+                         database=self.state.database,
+                         project_group=self.state.open_group,
+                         project=self.state.open_project,
+                         measurement_object=self.state.measurement_object,
+                         planned=[{"row_id": s["row_id"], "title": s["title"]} for s in targets])
+            for i, smd in enumerate(targets):
+                if not self._may_continue(i, total):
+                    stopped = True
+                    break
+                self.state.set(current={"title": smd["title"], "index": i + 1, "total": total})
+                self.state.log(f"[{i + 1}/{total}] {smd['title']}")
+                self._item_started(i, smd)
+                self.run_before_item(smd)                    # 擺位(app.py 掛的鉤子)
+                if self.state.cancel_requested:              # 等換擺位的時候按了 Stop
+                    self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
+                    stopped = True
+                    break
+                self.apply_hardware(smd)
+                if self._measure_one(i, smd, batch):         # True = 後面不能再送了
+                    stopped = True
+                    break
+        finally:
+            self.state.set(running=False, current=None, progress=None, paused=False,
+                           blocking_window=None)
+            self._end_batch(batch)
+            self.finish_hardware()
+            if rl:
+                rl.finish(canceled=stopped)
+            warn = self.log_setup_warnings()
+            hw_warn = self.log_hw_warnings()
+            win_warn = self.log_window_warnings()
+            snap = self.state.snapshot()["summary"]
+            self.state.log(
+                f"=== 結束:{snap['passed']} PASS / {snap['failed']} FAIL"
+                + (f" ・ ⚠️ {warn} 筆擺位未套用" if warn else "")
+                + (f" ・ ⚠️ {hw_warn} 筆硬體條件不對" if hw_warn else "")
+                + (f" ・ ⚠️ {win_warn} 筆量測中有視窗沒人處理" if win_warn else "") + " ===")
+
+    def _may_continue(self, i: int, total: int) -> bool:
+        """兩筆之間的閘:中止就回 False;暫停就在這裡等(期間照打訊息幫浦)。"""
+        while self.state.paused and not self.state.cancel_requested:
+            self.pump()
+            time.sleep(0.1)
+        if self.state.cancel_requested:
+            self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
+            return False
+        return True
+
+    @abstractmethod
+    def _begin_batch(self, row_ids, comment) -> dict:
+        """準備一批:驗證(不合法丟例外,這時什麼都還沒動)、批次層級的資源。
+
+        回 {"targets": [{row_id, title, ...}], "comment": str, ...後端自己要的}。
+        """
+
+    def _item_started(self, index: int, smd: dict) -> None:
+        """一筆開始(擺位與硬體設定之前)。後端重設自己的每筆狀態用。"""
+
+    @abstractmethod
+    def _measure_one(self, index: int, smd: dict, batch: dict) -> bool:
+        """量這一筆並記下結果(state.add_result / runlog)。**單筆出錯不能丟出去** ——
+        記成那一筆的錯誤狀態。回 True = 後面的不能再送(例如 ACQUA 卡死)。"""
+
+    def _end_batch(self, batch: dict) -> None:
+        """收掉 _begin_batch 開的批次資源。一定會被呼叫(finally)。"""
 
     def answer_blocking_window(self, hwnd, action) -> bool:
         """回覆擋住流程的 ACQUA 對話框。沒有視窗監看能力的後端回 False。"""
@@ -148,21 +233,21 @@ class AcquaBackend(ABC):
         """ACQUA 現在開著、需要處理的視窗(開跑前的閘門用)。沒有視窗的後端回 []。"""
         return []
 
+    @abstractmethod
     def wizard_options(self) -> list:
         """這個專案的 DUT 屬性表單(格式見 wizard.build_wizard)。"""
-        return []
 
+    @abstractmethod
     def list_hardware_settings(self) -> list:
         """列出硬體設定 [{"name","active","saved"}]。"""
-        return []
 
+    @abstractmethod
     def set_hardware_setting(self, name: str) -> list:
         """切換硬體設定。"""
-        return []
 
+    @abstractmethod
     def active_hardware_setting(self):
         """目前選用的硬體設定名稱。"""
-        return None
 
     def log_setup_warnings(self) -> int:
         """跑完把「沒套用到指定擺位」的清單再印一次,回傳筆數。
@@ -192,18 +277,34 @@ class AcquaBackend(ABC):
         跟 log_setup_warnings 同一個理由:這些結果照樣是 PASS,無人值守時
         只有最後的摘要會被看到。
         """
+        return self._log_flagged(
+            "hw_warn", "hardware_warning",
+            "⚠️ 有 %d 筆量測時硬體條件不對 —— 這些數據不可信,判定是 PASS 也一樣")
+
+    def log_window_warnings(self) -> int:
+        """跑完把「量測中 ACQUA 跳出要人處理的視窗、沒人回答被收掉」的清單再印一次。
+
+        要人決定的視窗代表這一筆不該在全自動裡跑(見 winwatch「問人沒人回答」),
+        判定照 ACQUA 的記,但要看得出是哪幾筆、跳了什麼。
+        """
+        return self._log_flagged(
+            "window_warn", "window_warning",
+            "⚠️ 有 %d 筆量測中 ACQUA 跳出要人處理的視窗(沒人回答,已自動收掉)"
+            " —— 這幾筆有問題,要回頭看")
+
+    def _log_flagged(self, field: str, csv_column: str, headline: str) -> int:
+        """結果上帶著 field 疑慮的,列出前 20 筆,回傳筆數。"""
         rows = [r for r in (self.state.snapshot().get("results") or [])
-                if r.get("hw_warn")]
+                if r.get(field)]
         if not rows:
             return 0
-        self.state.log("⚠️ 有 %d 筆量測時硬體條件不對 —— 這些數據不可信,判定是 PASS 也一樣"
-                       % len(rows), "warn")
+        self.state.log(headline % len(rows), "warn")
         for r in rows[:20]:
             self.state.log("    %s %s:%s" % (self.smd_number(r.get("row_id")), r.get("title", ""),
-                                             r.get("hw_warn")), "warn")
+                                             r.get(field)), "warn")
         if len(rows) > 20:
-            self.state.log("    …另外還有 %d 筆,詳見 CSV 的 hardware_warning 欄"
-                           % (len(rows) - 20), "warn")
+            self.state.log("    …另外還有 %d 筆,詳見 CSV 的 %s 欄"
+                           % (len(rows) - 20, csv_column), "warn")
         return len(rows)
 
     #: 每一筆測項送出**之前**呼叫,簽章 before_item(smd, idle=None) -> None。
@@ -256,7 +357,7 @@ class AcquaBackend(ABC):
         if want is None:
             return
         got = None
-        for attempt in range(2):
+        for _attempt in range(2):
             try:
                 if self.active_hardware_setting() != want:
                     self.set_hardware_setting(want)
@@ -305,19 +406,53 @@ class AcquaBackend(ABC):
     # ── 麥克風供電 ──────────────────────────────────
     # ACQUA 自己會切接線,但**不碰**供電。接線跳到沒供電的通道上時,
     # 量測照樣回報 PASS,數據卻是錯的 —— 所以這一塊要我們自己管。
+    @abstractmethod
     def mic_power(self) -> dict:
-        """目前的極化電壓狀態。見 acqua/labcore.py。"""
-        return {"available": False, "pair": None, "routed": []}
+        """目前的極化電壓狀態 {available, pair, routed, ...}。見 acqua/labcore.py。"""
 
+    @abstractmethod
     def set_mic_power(self, pair: str) -> dict:
         """把 200V 切到指定的通道組('1-2' 或 '3-4')。"""
-        return {"available": False, "applied": False}
 
     # ── 需要人工操作的測項 ──────────────────────────
     #: {row_id: (級別, 理由)}:讀得到原始碼的腳本測項(scriptwiz.gui_check)。
     #: 級別 "waits" = 一定會停下來等人;"may" = 特殊情況才問;"" = 不會開視窗。
     #: 由後端在列測項時填(COM 走 SQL,見 scriptwiz);沒填的走 config 的清單。
     script_reasons = None
+
+    # ── 上下文(server | database | idProject,見 acqua/context.py)──────
+    @abstractmethod
+    def _project_id(self):
+        """目前專案的 idProject。沒有開專案回 None。"""
+
+    def _update_context(self):
+        """重算並公布目前的上下文 key。連線、開專案之後呼叫 —— 兩個後端同一支,
+        模擬模式的跨上下文防線(/api/run 的 ctx 比對)才測得到。"""
+        from .context import context_key
+        key = context_key(self.state.server, self.state.database, self._project_id())
+        self.state.set(ctx=key)
+        return key
+
+    def _reset_context(self, scope, reason):
+        """上下文變了 —— 把繫於舊上下文的所有東西一次作廢。兩個後端同一支。
+
+        這是唯一該做這件事的地方。以前是各個函式各自記得清誰,結果每加一個
+        狀態欄位就多一個漏網的機會(2026-08-21 就是這樣載到舊庫的測項)。
+        名單在 acqua/context.py,那裡有檢查程式看守。
+
+        scope: "database" 換資料庫 / "project" 換專案
+        """
+        from . import context as _ctx
+        fields = (_ctx.DATABASE_SCOPED if scope == "database"
+                  else _ctx.PROJECT_SCOPED)
+        self.script_reasons = None
+        self._drop_context_objects(scope)
+        self.state.set(ctx=None, **_ctx.clear_values(fields))
+        self.state.log("[上下文] %s —— 已作廢 %d 項衍生資料"
+                       % (reason, len(fields)), "warn")
+
+    def _drop_context_objects(self, scope):
+        """後端自己拿著、綁在舊上下文的物件(COM 的專案 / MO 物件、快取)。預設沒有。"""
 
     def smd_number(self, row_id) -> str:
         """ACQUA 的 SMD 編號(畫面、log 都用它,不露資料庫內部 id)。查不到回空字串。"""

@@ -25,6 +25,8 @@
 """
 from __future__ import annotations
 
+from .errors import InvalidInput
+
 SEP = " / "
 
 
@@ -52,7 +54,7 @@ def clean(mapping) -> dict:
     if mapping is None:
         return {}
     if not isinstance(mapping, dict):
-        raise ValueError("hardware must be an object {folder path: setting name}")
+        raise InvalidInput("hardware must be an object {folder path: setting name}")
     out = {}
     for k, v in mapping.items():
         p, n = str(k or "").strip(), str(v or "").strip()

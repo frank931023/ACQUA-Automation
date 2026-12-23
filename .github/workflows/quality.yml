@@ -1,0 +1,33 @@
+# 品質檢查:跟本機的 tools\quality.py 同一套。不需要 ACQUA、不碰任何設備。
+# ⚠️ 尚未驗證:專案目前不是 git repo,放上 GitHub 後第一次 push 才會真的跑。
+name: quality
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  quality:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+          architecture: x86          # 跟 ACQUA 一樣 32-bit(pywin32 的 TypeLib 只註冊 win32 分支)
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+      - name: Config
+        run: copy config.example.json config.json
+      - name: Quality gate
+        env:
+          PYTHONIOENCODING: utf-8
+        run: .venv\Scripts\python.exe tools\quality.py
+      - name: Coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: reports/coverage

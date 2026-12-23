@@ -98,7 +98,7 @@ def pick_sources(rows) -> dict:
     62 個「switch devices」都是這樣,沒有任何 .py 附檔。
     """
     import html
-    by_row = {}
+    by_row: dict = {}
     for r in rows or []:
         by_row.setdefault(int(r["row_id"]), []).append(r)
     out = {}
@@ -335,28 +335,28 @@ def library_gui_names(files) -> dict:
                 classes.append((n, imp))
             elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 funcs.append((n, imp))
-    lib = {}
+    lib: dict = {}
     for _ in range(20):                          # 擴散到不再變為止
         before = dict(lib)
         for node, imp in funcs:
             r = _scan(node, imp, lib)
             if r[0] and (node.name not in lib or (r[0] == WAITS and lib[node.name][0] == MAY)):
                 lib[node.name] = r
-        for node, imp in classes:
-            own = {}
+        for cls, imp in classes:
+            own: dict = {}
             for _ in range(5):
-                for m in node.body:
+                for m in cls.body:
                     if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         r = _scan(m, imp, lib, own)
                         if r[0]:
                             own[m.name] = r
             for mname, r in own.items():
-                lib[node.name + "." + mname] = r
+                lib[cls.name + "." + mname] = r
             init = own.get("__init__")
             if init:
-                lib[node.name] = init
-            elif own and node.name not in lib:
-                lib[node.name] = (MAY, "some methods open a window, e.g. %s" % next(iter(own)))
+                lib[cls.name] = init
+            elif own and cls.name not in lib:
+                lib[cls.name] = (MAY, "some methods open a window, e.g. %s" % next(iter(own)))
         if lib == before:
             break
     return lib
@@ -443,7 +443,7 @@ class _FStrings(ast.NodeTransformer):
         for v in node.values:
             if isinstance(v, ast.Constant):
                 parts.append(str(v.value))
-            elif isinstance(v, ast.FormattedValue):
+            else:                                  # 語法上只剩 FormattedValue
                 parts.append("{%s}" % ast.unparse(v.value))
         return ast.copy_location(ast.Constant(value="".join(parts)), node)
 
@@ -486,8 +486,6 @@ def _parents(tree):
 def _stmt_list_of(stmt, par):
     """stmt 所在的那一串敘述(函式本體 / if 的某一支)。"""
     p = par.get(stmt)
-    if p is None:
-        return []
     for field in ("body", "orelse", "finalbody"):
         lst = getattr(p, field, None)
         if isinstance(lst, list) and stmt in lst:

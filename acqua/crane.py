@@ -30,6 +30,8 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from .errors import Conflict, ExternalError, InvalidInput
+
 
 def local_address_toward(host: str, port: int = 80) -> str:
     """這台電腦「往 host 那邊」用的是哪個 IP —— MCC 回報時要打的位址。
@@ -88,10 +90,10 @@ class CraneBridge:
         """換到 setup_id。已經有作業在跑、或 MCC 拒絕時丟 RuntimeError。"""
         setup_id = str(setup_id or "").strip()
         if not setup_id:
-            raise ValueError("setup_id is required")
+            raise InvalidInput("setup_id is required")
         with self._lock:
             if self._job and self._job["state"] == "running":
-                raise RuntimeError("A setup change is already in progress")
+                raise Conflict("A setup change is already in progress")
         job = {"id": "%x" % int(time.time() * 1000), "setup_id": setup_id,
                "label": label or setup_id, "state": "running",
                "started": time.time(), "finished": None, "error": None}
@@ -205,11 +207,11 @@ class HttpCrane(CraneBridge):
             except ValueError:
                 return exc.code, {}
         except URLError as exc:
-            raise RuntimeError("Cannot reach the controller: %s" % (exc.reason,)) from exc
+            raise ExternalError("Cannot reach the controller: %s" % (exc.reason,)) from exc
         except socket.timeout as exc:
-            raise RuntimeError("Controller timed out") from exc
+            raise ExternalError("Controller timed out") from exc
         except OSError as exc:               # e.g. connection reset by the controller (Windows)
-            raise RuntimeError("Connection to the controller failed: %s" % exc) from exc
+            raise ExternalError("Connection to the controller failed: %s" % exc) from exc
 
     @staticmethod
     def _reason(code, body):
@@ -220,7 +222,7 @@ class HttpCrane(CraneBridge):
         code, body = self._call("POST", "/api/motion/jobs", self.payload(job))
         job_id = (body or {}).get("job_id")
         if code >= 400 or not job_id:
-            raise RuntimeError("Controller refused the setup (%s)" % self._reason(code, body))
+            raise ExternalError("Controller refused the setup (%s)" % self._reason(code, body))
         with self._lock:
             self._remote_id = str(job_id)
             self._polled_at = 0.0

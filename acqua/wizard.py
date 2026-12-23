@@ -325,8 +325,8 @@ def plan_dut_report(tree_rows, items, variables, scripts=None, scopes_cfg=None):
     """
     from .condeval import run_check
     rows = []
-    for r in tree_rows or []:
-        r = dict(r)
+    for row in tree_rows or []:
+        r = dict(row)
         r["ConditionalExecution"] = (str(r["ConditionalExecution"])
                                      if r.get("ConditionalExecution") else "")
         rows.append(r)

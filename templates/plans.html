@@ -1391,6 +1391,8 @@ async function runSeq() {
         setupWarn: (S.setup_not_applied || []).slice(),
         // 量測當下硬體條件不對的筆數(供電 / USB)—— 同樣是 PASS 也不能信
         hwWarn: sm.hw_warn || 0,
+        // 量測中 ACQUA 跳出要人處理的視窗、沒人回答被收掉的筆數 —— 這幾筆有問題
+        winWarn: sm.window_warn || 0,
         comment,
       });
       log(`[${i + 1}/${seq.length}] "${p.title}" done — `
@@ -1407,13 +1409,15 @@ async function runSeq() {
     $('#r-name').textContent = '';
     // 通知裡就要帶上疑慮 —— 無人值守的人回來先看到的是這則通知
     const tot = stepResults.reduce((a, r) => ({pass: a.pass + r.pass, fail: a.fail + r.fail,
-        sw: a.sw + (r.setupWarn || []).length, hw: a.hw + (r.hwWarn || 0)}),
-      {pass: 0, fail: 0, sw: 0, hw: 0});
+        sw: a.sw + (r.setupWarn || []).length, hw: a.hw + (r.hwWarn || 0),
+        win: a.win + (r.winWarn || 0)}),
+      {pass: 0, fail: 0, sw: 0, hw: 0, win: 0});
     NOTIFY.progress(0, 0);
     NOTIFY.done(abort ? 'Sequence stopped' : 'Sequence complete',
                 `${tot.pass} pass / ${tot.fail} fail`
                 + (tot.sw ? ` — ⚠️ ${tot.sw} without the required setup` : '')
-                + (tot.hw ? ` — ⚠️ ${tot.hw} with the hardware not ready` : ''));
+                + (tot.hw ? ` — ⚠️ ${tot.hw} with the hardware not ready` : '')
+                + (tot.win ? ` — ⚠️ ${tot.win} where ACQUA asked and nobody answered` : ''));
     showDone(Math.round((Date.now() - t0) / 1000));
   }
 }
@@ -1431,6 +1435,7 @@ function showDone(secs) {
   const swAll = stepResults.flatMap(r => r.setupWarn || []);
   const sw = swAll.length;
   const hw = stepResults.reduce((a, r) => a + (r.hwWarn || 0), 0);
+  const win = stepResults.reduce((a, r) => a + (r.winWarn || 0), 0);
   $('#dn-sum').innerHTML =
     `${stepResults.length} / ${seq.length} plans · `
     + `${Math.floor(secs / 60)}m ${secs % 60}s · `
@@ -1439,7 +1444,9 @@ function showDone(secs) {
     + (sw ? ` · <b style="color:var(--warn)">⚠️ ${sw} without the`
             + ` required setup</b>` : '')
     + (hw ? ` · <b style="color:var(--warn)">⚠️ ${hw} with the hardware`
-            + ` not ready</b>` : '');
+            + ` not ready</b>` : '')
+    + (win ? ` · <b style="color:var(--warn)">⚠️ ${win} where ACQUA asked`
+             + ` and nobody answered</b>` : '');
 
   // 每一個計畫各自的成績 —— 序列的重點就是「這幾批分別如何」
   $('#dn-steps').innerHTML = stepResults.length
@@ -1453,6 +1460,7 @@ function showDone(secs) {
             (r.setupWarn || []).length
               ? ` <b style="color:var(--warn)">⚠️${r.setupWarn.length}</b>` : ''
           }${r.hwWarn ? ` <b style="color:var(--warn)" title="hardware not ready">⚡${r.hwWarn}</b>` : ''
+          }${r.winWarn ? ` <b style="color:var(--warn)" title="ACQUA asked, nobody answered">▣${r.winWarn}</b>` : ''
           }</span>
         </div>`).join('')
     : '<div class="hint">No plan finished.</div>';

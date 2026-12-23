@@ -22,11 +22,11 @@
 """
 from __future__ import annotations
 
-import io
-import json
 import os
 import threading
 from datetime import datetime
+
+from . import jsonfile
 
 _LOCK = threading.Lock()
 
@@ -37,20 +37,12 @@ class Prefs:
 
     # ── 讀寫 ────────────────────────────────────────
     def load(self) -> dict:
-        try:
-            with io.open(self.path, encoding="utf-8") as f:
-                d = json.load(f)
-            return d if isinstance(d, dict) else {}
-        except Exception:                                   # noqa: BLE001
-            return {}                                       # 壞檔就當沒有,不要擋住流程
+        """壞檔就當沒有(jsonfile 會記 warning),不要擋住流程。"""
+        d = jsonfile.read(self.path, {})
+        return d if isinstance(d, dict) else {}
 
     def _save(self, d: dict):
-        """原子寫入 —— 這個檔隨時可能被覆寫,不值得為半個檔冒風險。"""
-        with _LOCK:
-            tmp = self.path + ".tmp"
-            with io.open(tmp, "w", encoding="utf-8", newline="\n") as f:
-                json.dump(d, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, self.path)
+        jsonfile.write_atomic(self.path, d)
 
     # ── 每個資料庫上次用什麼 ────────────────────────
     @staticmethod
@@ -59,6 +51,10 @@ class Prefs:
 
     def remember(self, server, database, **kw):
         """記下 group / project / mo。只更新給了值的欄位。"""
+        with _LOCK:                                         # 讀-改-寫要整段鎖住
+            self._remember(server, database, kw)
+
+    def _remember(self, server, database, kw):
         d = self.load()
         by = d.setdefault("by_database", {})
         cur = by.setdefault(self._key(server, database), {})
@@ -78,6 +74,7 @@ class Prefs:
         return str(self.load().get("report_dir") or "")
 
     def set_report_dir(self, path):
-        d = self.load()
-        d["report_dir"] = str(path or "")
-        self._save(d)
+        with _LOCK:
+            d = self.load()
+            d["report_dir"] = str(path or "")
+            self._save(d)

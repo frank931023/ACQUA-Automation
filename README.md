@@ -16,6 +16,16 @@
 機構那一側(天車控制中心 MCC、各台 Pi、Arduino)怎麼跟本專案配合、還有哪些
 問題沒解決,見 **[SYSTEM_OVERVIEW.md](SYSTEM_OVERVIEW.md)**。
 
+| 文件 | 給誰 |
+|---|---|
+| [SOP.md](SOP.md) | 操作與維護:初始化、標準流程、關閉、異常復原、交接 |
+| [SETUP.md](SETUP.md) | 新機器環境建置 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 接手的工程師:分層、執行緒、一批量測的流程、資料、擴充點 |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | 改程式的規範:錯誤、日誌、驗證、設定、新增功能 / 設備的標準方式 |
+| [TESTING.md](TESTING.md) | 測試分層、一個指令跑完的品質閘、覆蓋率怎麼看、實機驗證 |
+| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | 現象 → 原因 → 處理 |
+| [CHANGELOG.md](CHANGELOG.md) | 變更紀錄 |
+
 ---
 
 ## 快速開始
@@ -224,6 +234,17 @@ ByRef 回傳在 pywin32 下**送不到 ACQUA**。所以 `acqua/winwatch.py` 直�
 | `TkTopLevel` | 隨時:Tcl/Tk 精靈 | 問人 | 關掉可能等於取消 |
 | 其他 `Tfrm*` | 沒有規則的 ACQUA 視窗 | 問人 | 以前會讓那一筆安靜地卡到逾時 |
 
+**問人沒人回答 → 這一筆有問題,收掉繼續。** 量測中跳出要人決定的視窗,本身就代表
+這一筆不該在全自動裡跑。有人在旁邊就在網頁上回答(跟以前一樣);等滿
+`run.unanswered_window_sec`(預設 60 秒)沒人回答,監看器:
+
+1. 把視窗內容記進 log
+2. 按最不往前推的那顆:**取消 > 關閉 > 確定**,都沒有就關窗。逐項送,所以「取消」只影響這一筆
+3. 這一筆標成 `window_warn`(判定照 ACQUA 的記),整批繼續
+
+以前是等到 `item_timeout_sec`(900 秒)整批停下 —— 2026-12-23 實機:一個
+「Delay < 0, can't compensate delay.」就讓後面全部不送。設成 `null` = 一直等人。
+
 > 同一個 class 角色不同時(都是 `#32770`),規則可以多寫一個 `message` 用內文分辨;
 > 標題(「错误」/ "Error")跟語系有關,不拿來分。
 >
@@ -263,9 +284,9 @@ ByRef 回傳在 pywin32 下**送不到 ACQUA**。所以 `acqua/winwatch.py` 直�
 | ① 擺位 | 這一筆是切換點就先叫 MCC 換擺位 | 暫停等 Retry / Skip / Stop |
 | ② 送出前 | 等 ACQUA 真的閒下來;記下資料庫裡這個 SMD 在這個 DUT 上最新的結果 id | — |
 | ③ 送出 | `StartSingleMeasurement` | 回 busy 就等一下重送,6 次不行記 `Busy` |
-| ④ 量測中 | 監看器照上表處理視窗;**每 3 秒取樣一次硬體條件**(見下) | 有問題記在這筆的 `hw_warn` |
+| ④ 量測中 | 監看器照上表處理視窗;**每 3 秒取樣一次硬體條件**(見下) | 硬體條件有問題記在這筆的 `hw_warn`;問人的視窗 `unanswered_window_sec` 秒沒人回答 → 收掉,記在 `window_warn` |
 | ⑤ 拿結果 | 優先用 ACQUA 的結果事件 | 沒事件 → 查資料庫:多了一筆就照資料庫的判定記(`source=sql`),沒有就記 `NoResult` |
-| ⑥ 逾時 | 單筆等滿 `item_timeout_sec` | ACQUA 還卡在這一筆 → **整批停下**,講出卡在哪個視窗。往忙碌的 ACQUA 繼續送只會得到一串假的 `Busy` |
+| ⑥ 逾時 | 單筆等滿 `item_timeout_sec` | ACQUA 還卡在這一筆 → **整批停下**,講出卡在哪個視窗。往忙碌的 ACQUA 繼續送只會得到一串假的 `Busy`(視窗已經在 ④ 收掉,走到這裡代表收不掉或 ACQUA 真的卡死) |
 
 **量測中的硬體條件(`labcore.condition_issues`)**
 
@@ -282,7 +303,8 @@ ACQUA 會自己切接線,但不管供電和 USB 裝置,設錯也不報錯。實�
 
 **跑完**
 
-監看器收掉、殘留在畫面上的「等人回答」清掉;擺位未套用與硬體條件不對的清單各印一次。
+監看器收掉、殘留在畫面上的「等人回答」清掉;擺位未套用、硬體條件不對、量測中有視窗沒人處理的清單各印一次
+(CSV 對應 `setup_not_applied` / `hardware_warning` / `window_warning` 欄)。
 
 > 驗證這整套流程的是 `tools/test_sop.py`:對目前專案真的跑幾筆,檢查「每筆恰好一筆結果、
 > 沒有逾時、沒有自己把量測取消、我們的判定 = 資料庫的判定、跑完沒有殘留視窗、
@@ -327,6 +349,8 @@ acqua/
   runlog.py            執行紀錄(runs/current.json)
   constants.py         TypeLib 來的列舉
   env.py               讀 config.json + 套 .env(app 與 tools 共用 load_config)
+  errors.py            例外階層(InvalidInput / NotFound / Conflict / ExternalError)與 best_effort()
+  jsonfile.py          本地 JSON 檔的讀寫(唯一暫存檔 + 原子 replace + 鎖檔重試;壞檔記 warning)
 templates/
   _ui.html             ⭐ 共用設計系統 + armConfirm() 二次確認 helper
   _runmini.html        右下角進度視窗(跨頁)
@@ -339,6 +363,7 @@ templates/
   settings.html        ⚙ 設定:MCC 位址、擺位名稱、MCC 回報
   home.html            入口
 tools/
+  quality.py           ⭐ 品質閘:build / deps / lint / types / invariants / tests / coverage 一個指令
   check_context.py     上下文一致性檢查
   check_ui.py          前端與路由的機械化盤點
   test_sop.py          ⭐ 實機 SOP 驗證:對目前專案真的跑幾筆,檢查流程的不變條件
@@ -352,7 +377,16 @@ tools/
   dump_typelib.py      倒出 COM 型別庫
   preflight.py         啟動前自檢
   survey.py            跨資料庫的假設盤點
-tests/                 pytest 單元測試(不用 ACQUA、不用 MCC)
+tests/                 pytest(不用 ACQUA、不用 MCC、資料放暫存資料夾;分層見 TESTING.md)
+  conftest.py          整套服務起在暫存資料夾(模擬後端)的 fixture
+  test_api.py          API / 端到端:存計畫 → 跑 → 紀錄 / CSV、開跑前的拒絕、中止 / 暫停、錯誤回應
+  test_api_sequence.py 序列頁的每一步(preflight → prepare → run)、報告另存、接回、服務行程起停
+  test_com_loop.py     ComBackend 的逐項執行邏輯(COM 換成假物件;不是實機驗證)
+  test_infra.py        JSON 檔、錯誤分類、日誌、設定載入、prefs、執行紀錄、工作執行緒
+  test_edges.py        邊界與異常 + 性質測試(固定亂數種子)
+  test_failure_paths.py 每一條失敗策略(上下文作廢、讀回對不上、MCC 逾時 / 斷線、鎖檔…)
+  test_api_branches.py 網頁層每一條分支(條件排除、切換點搬移、SQL 路由、健康檢查、SSE、main)
+  test_reliability.py  連續很多批不洩漏(ACQUA_SOAK=200 = 長時間版)、同時改同一個計畫
   test_crane.py        HttpCrane 對假 MCC(送出的 body、回報 report_url、連線測試)、MockCrane
   test_mccsettings.py  擺位命名規則、MCC 位址解析、token 保留/清除、回報驗證與 md 表格
   test_setupcoord.py   切換點存取、資料夾交界、Retry/Skip/Stop、預檢
@@ -367,6 +401,9 @@ acqua_scripts/
 docs/MCC_MOTION_API.md  給 MCC 實作的移動作業 API(只送 setup_id)
 docs/diagrams/        系統圖(.mmd 原始檔 + 產生的 .svg)
 SYSTEM_OVERVIEW.md    三個專案(本專案 / MCC / Pi)怎麼配合、已知問題
+ARCHITECTURE.md / DEVELOPMENT.md / TESTING.md / SOP.md / TROUBLESHOOTING.md / CHANGELOG.md
+pyproject.toml        品質工具設定(ruff / mypy / pytest / coverage)
+.github/workflows/    CI(跟 tools/quality.py 同一套)
 ```
 
 ### 為什麼 COM 只在工作執行緒碰
@@ -501,7 +538,7 @@ MCC 那邊要有同名的擺位。API(兩個方向)見 [docs/MCC_MOTION_API.md](
 | 條件要用的量測值 | 例如 `Lvl_CodedUS_MAX`,由前面的測項算出來。開跑前只能警告,同一批沒有產生它的測項時,ACQUA 會開「Variable … does not exist」等人 |
 | 中止擋不住在途的那一筆 | 中止是「不送下一筆」。只剩一筆在跑時按下去會等它跑完 |
 | 硬體條件不對只標記不擋 | 量測中會抓到(見 SOP),標成 `hw_warn`,但**不會中止**:閒置時的接線不是量測時的接線,開跑前沒辦法事先判斷;要擋只能在量測已經開始之後 |
-| 過夜沒人回答的對話框 | 「問人」的視窗沒人按,那一筆會等滿 `item_timeout_sec` 才停下整批。要縮短就調小這個值 |
+| 過夜沒人回答的對話框 | 等 `unanswered_window_sec`(60 秒)後自動收掉(取消 > 關閉 > 確定),那一筆標 `window_warn`、整批繼續。收掉之後 ACQUA 怎麼處理那一筆(存不存結果、存什麼)由 ACQUA 決定,所以只標記不改判定 |
 
 ---
 
@@ -590,14 +627,14 @@ ACQUA 照樣回報 `PASS`,資料卻是廢的。更危險的是載入 `Teams_cham
 
 ## 檢查程式
 
-單元測試用 pytest(`pip install -r requirements-dev.txt`),其餘是可以直接跑的腳本,
-回傳碼 0 = 通過:
+`pip install -r requirements-dev.txt` 之後,回傳碼 0 = 通過(細節見 [TESTING.md](TESTING.md)):
 
 ```bash
-# 不需要 ACQUA、資料庫或服務
-.venv\Scripts\python.exe -m pytest tests -q        # 擺位協調、MCC 橋接、視窗規則
-.venv\Scripts\python.exe tools\check_context.py    # 上下文一致性
-.venv\Scripts\python.exe tools\check_ui.py         # 前端與路由的機械化盤點
+# 不需要 ACQUA、資料庫或服務 —— 不碰任何設備、不碰真的資料
+.venv\Scripts\python.exe tools\quality.py          # ⭐ 全部:編譯 / 相依 / lint / 型別 / 盤點 / 測試 / 覆蓋率
+.venv\Scripts\python.exe -m pytest                 # 只跑測試(454 個)
+.venv\Scripts\python.exe tools\check_context.py    # 上下文一致性(quality.py 也會跑)
+.venv\Scripts\python.exe tools\check_ui.py         # 前端與路由的機械化盤點(quality.py 也會跑)
 
 # 要接真的 ACQUA(服務用 --backend com 起來),而且已經開好專案與 DUT
 .venv\Scripts\python.exe tools\test_sop.py         # ⭐ SOP:真的跑 3 筆,驗流程的不變條件
@@ -650,7 +687,7 @@ ACQUA 照樣回報 `PASS`,資料卻是廢的。更危險的是載入 `Teams_cham
 |---|---|
 | `database` | 預設資料庫(通常留空,由 `.env` 提供) |
 | `target` | 網頁沒選 DUT 時的預設量測物件 |
-| `run` | `use_mmd_settings`、單筆逾時 `item_timeout_sec`、預設批次名稱 `result_comment` |
+| `run` | `use_mmd_settings`、單筆逾時 `item_timeout_sec`、問人的視窗多久沒人回答就收掉 `unanswered_window_sec`、預設批次名稱 `result_comment` |
 | `setup_controller` | 換擺位最長等多久(MCC 位址在 ⚙ 設定頁) |
 | `report` | 報告暫存資料夾、報告選取方式 |
 | `metadata` | 開跑時寫進量測物件的欄位 |
@@ -660,3 +697,7 @@ ACQUA 照樣回報 `PASS`,資料卻是廢的。更危險的是載入 `Teams_cham
 | `wizard_scopes` | 只給讀不到題目的精靈(BGN Wizard):點它的「⋯」時顯示哪些前綴的變數 |
 
 `prefs.json`(自動產生)記每個資料庫上次用的專案與 DUT,連線後會自動接回去。
+
+`config.json` 選用的 `mock` 區塊只影響模擬後端:`fail_rate`(預設 0.18)、`seconds_per_smd`
+(預設 `[0.8, 2.2]`)、`report_seconds`。環境變數 `ACQUA_DATA_DIR` 把執行期資料
+(計畫、prefs、⚙ 設定、執行紀錄、報告暫存)放到別的資料夾 —— 自動測試用暫存資料夾就是靠它。

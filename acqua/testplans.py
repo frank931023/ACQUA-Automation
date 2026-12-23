@@ -40,12 +40,27 @@ variables = DUT 屬性(ACQUA 精靈的答案)。開跑前 /api/run 會寫進 ACQ
 """
 from __future__ import annotations
 
-import io
-import json
+import functools
 import os
 import re
+import threading
 import time
 from datetime import datetime
+
+from . import jsonfile
+from .errors import InvalidInput, NotFound
+
+#: 計畫檔的讀-改-寫(save / set_switches / set_hardware)要整段鎖住 ——
+#: 序列頁與測試頁可能同時存同一個計畫。
+_LOCK = threading.RLock()
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _LOCK:
+            return fn(*args, **kwargs)
+    return wrapper
 
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -88,8 +103,8 @@ def carry_switches(old_items, new_items) -> list:
            for it in (old_items or [])
            if isinstance(it, dict) and isinstance(it.get("setup"), dict)}
     out = []
-    for it in new_items or []:
-        it = dict(it) if isinstance(it, dict) else {"row_id": it}
+    for raw in new_items or []:
+        it = dict(raw) if isinstance(raw, dict) else {"row_id": raw}
         sw = old.get((it.get("row_id"), it.get("title")))
         if sw and "setup" not in it:
             it["setup"] = sw
@@ -112,15 +127,13 @@ class TestPlans:
         return datetime.now().strftime("%Y%m%d-%H%M%S-") + f"{int(time.time() * 1000) % 0xFFFF:04x}"
 
     def _write(self, data: dict):
-        """原子寫入 —— 先寫暫存檔再 replace,中途斷電不會留半個檔。"""
+        """原子寫入(acqua/jsonfile.py)。"""
         path = self._path(data["id"])
-        tmp = path + ".tmp"
-        with io.open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
+        jsonfile.write_atomic(path, data)
         return path
 
     # ── 對外 ────────────────────────────────────────
+    @_locked
     def save(self, *, title="", description="", items=None, variables=None,
              plan_id=None, **meta) -> dict:
         """新增或更新一個測試計畫。plan_id 給了就是更新。"""
@@ -154,9 +167,8 @@ class TestPlans:
         舊檔把 database / project 攤在最上層,而且測項只有 row_id + title。
         缺路徑就沒辦法跨庫對應 —— 但至少用名稱還能對,所以不丟掉舊檔,
         只是把欄位搬到 source 底下,讓後面的程式只需要認一種形狀。
+        呼叫端保證 d 是 dict(load / list 讀到不是 dict 的檔就當作沒有)。
         """
-        if not isinstance(d, dict):
-            return d
         # 用 falsy 判斷而不是「有沒有這個鍵」—— 實測有計畫檔存成
         # "source": null,那種情況一樣要從舊的扁平欄位補回來。
         if not d.get("source"):
@@ -175,14 +187,8 @@ class TestPlans:
         return d
 
     def load(self, plan_id: str):
-        path = self._path(plan_id)
-        if not os.path.exists(path):
-            return None
-        try:
-            with io.open(path, encoding="utf-8") as f:
-                return self._migrate(json.load(f))
-        except Exception:                                   # noqa: BLE001
-            return None
+        d = jsonfile.read(self._path(plan_id))             # 壞掉的檔會記 warning
+        return self._migrate(d) if isinstance(d, dict) else None
 
     def list(self) -> list:
         """所有測試計畫,最新的排前面。只回摘要,不含完整 items。"""
@@ -190,10 +196,8 @@ class TestPlans:
         for name in os.listdir(self.dir):
             if not name.endswith(".json"):
                 continue
-            try:
-                with io.open(os.path.join(self.dir, name), encoding="utf-8") as f:
-                    d = json.load(f)
-            except Exception:                               # noqa: BLE001
+            d = jsonfile.read(os.path.join(self.dir, name))  # 壞掉的檔會記 warning
+            if not isinstance(d, dict):
                 continue
             d = self._migrate(d)
             src = d.get("source") or {}
@@ -220,6 +224,7 @@ class TestPlans:
         out.sort(key=lambda x: x.get("updated") or x.get("created") or "", reverse=True)
         return out
 
+    @_locked
     def set_switches(self, plan_id: str, switches) -> dict:
         """整份換掉這個計畫的切換點。switches = [{index, setup_id, setup_name}]。
 
@@ -228,16 +233,28 @@ class TestPlans:
         """
         d = self.load(plan_id)
         if d is None:
-            raise KeyError(plan_id)
+            raise NotFound("Plan %s not found" % plan_id)
+        from .mccsettings import name_problem
         items = d.get("items") or []
+        if not isinstance(switches, list):
+            raise InvalidInput("switches must be a list")
         wanted = {}
-        for sw in switches or []:
-            i = int(sw.get("index"))
+        for sw in switches:
+            if not isinstance(sw, dict):
+                raise InvalidInput("each switch must be an object {index, setup_id}")
+            raw = sw.get("index")
+            try:
+                i = int(raw if raw is not None else "")
+            except (TypeError, ValueError):
+                raise InvalidInput("index must be a number") from None
             if not 0 <= i < len(items):
-                raise ValueError("index %d is outside the plan (0 … %d)" % (i, len(items) - 1))
+                raise InvalidInput("index %d is outside the plan (0 … %d)" % (i, len(items) - 1))
             sid = str(sw.get("setup_id") or "").strip()
             if not sid:
-                raise ValueError("setup_id is required (index %d)" % i)
+                raise InvalidInput("setup_id is required (index %d)" % i)
+            why = name_problem(sid)                 # 跟 ⚙ 設定頁同一條規則
+            if why:
+                raise InvalidInput("setup_id %r: %s" % (sid, why))
             wanted[i] = {"id": sid, "name": str(sw.get("setup_name") or sid).strip()[:120]}
         for i, it in enumerate(items):
             if i in wanted:
@@ -249,17 +266,19 @@ class TestPlans:
         self._write(d)
         return d
 
+    @_locked
     def set_hardware(self, plan_id: str, mapping) -> dict:
         """整份換掉這個計畫「資料夾 → 硬體設定」的對照。只動 hardware 與 updated。"""
         from .hwplan import clean
         d = self.load(plan_id)
         if d is None:
-            raise KeyError(plan_id)
+            raise NotFound("Plan %s not found" % plan_id)
         d["hardware"] = clean(mapping)
         d["updated"] = datetime.now().isoformat(timespec="seconds")
         self._write(d)
         return d
 
+    @_locked
     def delete(self, plan_id: str) -> bool:
         path = self._path(plan_id)
         if os.path.exists(path):

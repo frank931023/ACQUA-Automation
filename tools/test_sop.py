@@ -18,7 +18,9 @@
     ③ 我們沒有自己把量測取消掉(log 裡不能有我們沒要求的 "cancelled by user")
     ④ 我們記的判定 = ACQUA 存進資料庫的判定(事件與資料庫一致)
     ⑤ 跑完 ACQUA 沒有留下任何在等人的視窗
-    ⑥ 量測條件有問題的筆數(供電 / USB)—— 只報告,那是現場狀態不是程式錯
+    ⑥ 量測條件有問題的筆數(供電 / USB),以及量測中 ACQUA 跳出要人處理、
+      沒人回答被自動收掉的視窗 —— 只報告,那是這幾筆的問題不是流程錯
+      (流程要做到的是:收掉、標記、整批繼續 —— 由 ② ⑤ 驗)
     ⑦ 逐項跑出來的結果出得了 Word 報告(--no-report 可略過)
 
 測項怎麼挑:專案樹裡**第一個**有可自動執行測項的資料夾,取前 N 筆
@@ -151,13 +153,18 @@ def main():
 
     print("\n=== 結果(受測物的事,只列出來)===")
     for r in res:
-        print("   #%-6s %-14s %-6s %s%s" % (
+        print("   #%-6s %-14s %-6s %s%s%s" % (
             r["row_id"], r["status"], r.get("source", ""), r["title"],
-            ("\n           ⚠️ " + r["hw_warn"]) if r.get("hw_warn") else ""))
+            ("\n           ⚠️ " + r["hw_warn"]) if r.get("hw_warn") else "",
+            ("\n           ▣ " + r["window_warn"]) if r.get("window_warn") else ""))
     hw = sum(1 for r in res if r.get("hw_warn"))
     if hw:
         print("\n   ⑥ %d 筆量測時硬體條件不對 —— 現場要處理(供電 / USB 裝置),"
               "這幾筆的 PASS 不能信" % hw)
+    win = sum(1 for r in res if r.get("window_warn"))
+    if win:
+        print("\n   ⑥ %d 筆量測中 ACQUA 跳出要人處理的視窗(沒人回答,已自動收掉)"
+              "—— 這幾筆有問題" % win)
 
     # ⑦ 報告是 ACQUA 從資料庫裡這個 DUT 的結果產的 —— 跟逐項或整批跑無關,
     #    但要實際產一次才算數(Word 會被 ACQUA 叫起來,可能要一兩分鐘)

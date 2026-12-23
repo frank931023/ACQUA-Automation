@@ -6,11 +6,11 @@
 做法:每完成一筆就寫進 `runs/current.json`(小檔、原子寫入),
       整批結束才標記 finished。下次開頁面時讀它,就知道有沒有跑一半的。
 """
-import json
 import os
-import tempfile
-import time
 import threading
+import time
+
+from . import jsonfile
 
 _LOCK = threading.RLock()
 
@@ -23,19 +23,8 @@ class RunLog:
 
     # ── 寫入 ────────────────────────────────────────
     def _write(self, data: dict):
-        """原子寫入 —— 先寫暫存檔再 replace,避免中途斷電留下半個檔。"""
-        with _LOCK:
-            fd, tmp = tempfile.mkstemp(dir=self.dir, suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump(data, fh, ensure_ascii=False, indent=2)
-                os.replace(tmp, self.path)
-            except Exception:                               # noqa: BLE001
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-                raise
+        """原子寫入(acqua/jsonfile.py)。"""
+        jsonfile.write_atomic(self.path, data)
 
     def start(self, *, mode, database, project_group, project,
               measurement_object, planned, comment=""):
@@ -65,28 +54,28 @@ class RunLog:
         畫面、CSV、這份紀錄看到的是同一份欄位(含 setup_warn / hw_warn / source),
         以後結果多一個欄位不用三個地方各抄一次。
         """
-        d = self.load() or {}
-        if not d:
-            return
-        d["done"].append(dict(rec, row_id=int(rec["row_id"]), ts=time.time()))
-        d["updated_at"] = time.time()
-        self._write(d)
+        with _LOCK:                                         # 讀-改-寫要整段鎖住
+            d = self.load()
+            if not d:
+                return
+            d["done"].append(dict(rec, row_id=int(rec["row_id"]), ts=time.time()))
+            d["updated_at"] = time.time()
+            self._write(d)
 
     def finish(self, canceled=False):
-        d = self.load()
-        if not d:
-            return
-        d["state"] = "canceled" if canceled else "finished"
-        d["updated_at"] = time.time()
-        self._write(d)
+        with _LOCK:
+            d = self.load()
+            if not d:
+                return
+            d["state"] = "canceled" if canceled else "finished"
+            d["updated_at"] = time.time()
+            self._write(d)
 
     # ── 讀取 ────────────────────────────────────────
     def load(self):
-        try:
-            with open(self.path, encoding="utf-8") as fh:
-                return json.load(fh)
-        except (OSError, ValueError):
-            return None
+        """沒有紀錄回 None;檔案壞了也回 None(jsonfile 會記 warning)。"""
+        d = jsonfile.read(self.path)
+        return d if isinstance(d, dict) else None
 
     def unfinished(self):
         """回傳「還沒跑完」的紀錄,附上剩下哪些沒跑。沒有就回 None。
@@ -122,5 +111,5 @@ class RunLog:
     def clear(self):
         try:
             os.unlink(self.path)
-        except OSError:
-            pass
+        except FileNotFoundError:
+            pass                                            # 本來就沒有 = 已經清了

@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+from typing import Optional
 import io
 import json
 import os
@@ -54,12 +55,12 @@ def load_dotenv(path=".env") -> dict:
     刻意不依賴 python-dotenv —— 這個專案跑在 HEAD 附的 Python 上,
     能少一個套件就少一個移植時的變數。
     """
-    out = {}
+    out: dict = {}
     if not os.path.exists(path):
         return out
     with io.open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
+        for raw in f:
+            line = raw.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
@@ -105,7 +106,7 @@ def apply_to(config: dict, path=".env") -> list:
     return applied
 
 
-def load_config(base_dir: str, path: str = None) -> dict:
+def load_config(base_dir: str, path: Optional[str] = None) -> dict:
     """讀 config.json(沒有就退回 config.example.json),再套上 .env。
 
     app.py 與 tools/ 都用這一支,讀到的設定才會一致 —— 以前各寫一份,

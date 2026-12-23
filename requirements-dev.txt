@@ -2,3 +2,7 @@
 #     .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 -r requirements.txt
 pytest==8.4.2
+# 品質檢查(tools/quality.py):覆蓋率、lint、型別檢查。只給開發用。
+coverage==7.6.1
+ruff==0.6.9
+mypy==1.11.2

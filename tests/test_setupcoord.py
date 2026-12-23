@@ -221,3 +221,55 @@ def test_preflight_asks_for_every_setup():
     out = c.preflight([dict(A, used_by=["p1"]), dict(B, used_by=["p2"])])
     assert [(x["id"], x["ok"]) for x in out] == [("s-a", True), ("s-b", False)]
     assert out[1]["error"] == "HTTP 409: not homed" and out[1]["used_by"] == ["p2"]
+
+
+def test_rows_without_a_source_index_do_not_shift_switches():
+    """resolve_items 對不上的那筆沒有 src —— 不能被當成第 0 筆。"""
+    its = items("f1", "f2")
+    its[1]["setup"] = B
+    out, notes = switches_for_run(its, [{"row_id": 900}, {"row_id": 901, "src": 1}])
+    assert out == {901: B} and notes == []
+
+
+def test_two_switches_before_anything_resolves_keep_only_the_later_one():
+    its = items("f1", "f2", "f3")
+    its[0]["setup"], its[1]["setup"] = A, B
+    out, notes = switches_for_run(its, [{"row_id": 902, "src": 2}])
+    assert out == {902: B}
+    assert any("被下一個切換點「B」取代" in n for n in notes)
+
+
+def test_waiting_for_an_answer_keeps_the_message_pump_running():
+    """COM 事件靠訊息幫浦進來 —— 停在 Retry / Skip 等人的時候也不能斷。"""
+    st, c = coord(FlakyCrane(1))
+    c.begin({1: A})
+    pumped = []
+
+    def answer_later():                      # 等過幾輪 0.2 秒的等待才回答
+        while not st.snapshot()["setup_hold"]:
+            time.sleep(0.01)
+        time.sleep(0.5)
+        c.answer("retry")
+
+    t = threading.Thread(target=answer_later)
+    t.start()
+    c.before_item({"row_id": 1, "title": "t1"}, idle=lambda: pumped.append(1))
+    t.join()
+    assert pumped and st.snapshot()["setup_not_applied"] == []
+
+
+def test_waiting_without_a_pump_still_waits_for_the_answer():
+    st, c = coord(FlakyCrane(1))
+    c.begin({1: A})
+
+    def answer_later():
+        while not st.snapshot()["setup_hold"]:
+            time.sleep(0.01)
+        time.sleep(0.5)
+        c.answer("retry")
+
+    t = threading.Thread(target=answer_later)
+    t.start()
+    c.before_item({"row_id": 1, "title": "t1"})                # idle=None
+    t.join()
+    assert st.snapshot()["setup_not_applied"] == []

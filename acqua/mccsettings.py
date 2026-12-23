@@ -24,13 +24,14 @@ GET /api/room/setups 抓。現在兩樣都在網頁的 ⚙ 設定頁自己填:
 """
 from __future__ import annotations
 
-import io
 import ipaddress
-import json
 import os
 import re
 import threading
 from urllib.parse import urlsplit
+
+from . import jsonfile
+from .errors import InvalidInput, NotFound
 
 DEFAULT_PORT = 5001
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
@@ -62,30 +63,30 @@ def parse_host(text, port=None) -> tuple:
     if raw:
         u = urlsplit(raw if "://" in raw else "//" + raw)
         if u.scheme not in ("", "http"):
-            raise ValueError("Only http:// is supported")
+            raise InvalidInput("Only http:// is supported")
         if u.path not in ("", "/") or u.query or u.fragment:
-            raise ValueError("Enter only the address (and port), without a path")
+            raise InvalidInput("Enter only the address (and port), without a path")
         try:
             host, url_port = u.hostname or "", u.port
         except ValueError as exc:                       # e.g. ":99999"
-            raise ValueError("The port must be 1-65535") from exc
+            raise InvalidInput("The port must be 1-65535") from exc
         if url_port is not None:
             p = url_port
         if not host:
-            raise ValueError("Enter the MCC address, e.g. 192.168.1.50")
+            raise InvalidInput("Enter the MCC address, e.g. 192.168.1.50")
         try:
             ipaddress.ip_address(host)
         except ValueError:
             if not _HOST_RE.match(host):
-                raise ValueError("%r is not an IP address or host name" % host) from None
+                raise InvalidInput("%r is not an IP address or host name" % host) from None
     else:
         host = ""
     try:
         p = int(p if p not in (None, "") else DEFAULT_PORT)
     except (TypeError, ValueError):
-        raise ValueError("The port must be a number") from None
+        raise InvalidInput("The port must be a number") from None
     if not 1 <= p <= 65535:
-        raise ValueError("The port must be 1-65535")
+        raise InvalidInput("The port must be 1-65535")
     return host, p
 
 
@@ -95,11 +96,7 @@ class MccSettings:
 
     # ── 讀寫 ────────────────────────────────────────
     def load(self) -> dict:
-        try:
-            with io.open(self.path, encoding="utf-8") as f:
-                d = json.load(f)
-        except Exception:                                   # noqa: BLE001
-            d = {}                                          # 沒有或壞掉 = 空的,不擋流程
+        d = jsonfile.read(self.path, {})                    # 沒有或壞掉 = 空的,不擋流程
         d = d if isinstance(d, dict) else {}
         m = d.get("mcc") if isinstance(d.get("mcc"), dict) else {}
         setups = [s for s in (d.get("setups") or [])
@@ -111,11 +108,7 @@ class MccSettings:
                            for s in setups]}
 
     def _save(self, d: dict):
-        """原子寫入。"""
-        tmp = self.path + ".tmp"
-        with io.open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(d, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.path)
+        jsonfile.write_atomic(self.path, d)
 
     # ── MCC 連線 ────────────────────────────────────
     def base_url(self) -> str:
@@ -135,7 +128,7 @@ class MccSettings:
             if token is not None:
                 t = str(token).strip()
                 if len(t) > 200 or any(c.isspace() for c in t):
-                    raise ValueError("The token cannot contain spaces (max 200 characters)")
+                    raise InvalidInput("The token cannot contain spaces (max 200 characters)")
                 d["mcc"]["token"] = t
             self._save(d)
         return d["mcc"]
@@ -152,11 +145,11 @@ class MccSettings:
     def add_setup(self, name, note="") -> dict:
         why = name_problem(name)
         if why:
-            raise ValueError(why)
+            raise InvalidInput(why)
         with _LOCK:
             d = self.load()
             if any(s["name"].lower() == name.lower() for s in d["setups"]):
-                raise ValueError("%s is already in the list" % name)
+                raise InvalidInput("%s is already in the list" % name)
             entry = {"name": name, "note": str(note or "").strip()[:_NOTE_MAX]}
             d["setups"].append(entry)
             self._save(d)
@@ -167,7 +160,7 @@ class MccSettings:
             d = self.load()
             hit = next((s for s in d["setups"] if s["name"].lower() == str(name).lower()), None)
             if hit is None:
-                raise KeyError(name)
+                raise NotFound("%s is not in the setup list" % name)
             hit["note"] = str(note or "").strip()[:_NOTE_MAX]
             self._save(d)
         return hit

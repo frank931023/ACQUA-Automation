@@ -27,6 +27,7 @@
 用 ADODB(pywin32 內建,不需要額外裝驅動)。因為是 COM 物件,
 **只能在已經 CoInitialize 的執行緒上使用** —— 也就是 AcquaWorker 那條。
 """
+from typing import Dict
 import threading
 
 import win32com.client
@@ -126,7 +127,7 @@ def list_databases(server: str) -> list:
               and "'" not in r["name"] and "]" not in r["name"]]
 
     # 第二步:只對「上線中」的庫做 ACQUA 判定與計數,一次查完
-    info = {}
+    info: Dict[str, dict] = {}
     if online:
         union = " UNION ALL ".join(
             f"SELECT '{n}' AS db, "
@@ -143,12 +144,12 @@ def list_databases(server: str) -> list:
             # 退回逐一查詢 —— 慢一點但不會全滅。
             for n in online:
                 try:
-                    r = raw_query(server, "master",
-                                  f"SELECT 1 AS is_acqua, "
-                                  f"(SELECT COUNT(*) FROM [{n}].acqua.SMDs) AS smds, "
-                                  f"(SELECT COUNT(*) FROM [{n}].acqua.MMDs) AS mmds, "
-                                  f"(SELECT COUNT(*) FROM [{n}].acqua.Results) AS results")
-                    info[n] = r[0]
+                    got = raw_query(server, "master",
+                                    f"SELECT 1 AS is_acqua, "
+                                    f"(SELECT COUNT(*) FROM [{n}].acqua.SMDs) AS smds, "
+                                    f"(SELECT COUNT(*) FROM [{n}].acqua.MMDs) AS mmds, "
+                                    f"(SELECT COUNT(*) FROM [{n}].acqua.Results) AS results")
+                    info[n] = got[0]
                 except Exception:                           # noqa: BLE001
                     info[n] = {"is_acqua": 0}
 
@@ -399,7 +400,7 @@ class SqlCatalog:
         # ⚠️ 同一條路徑下同名的測項很常見 —— 實測 ZoomRooms 有 11% 這樣。
         #    所以每一筆再記一個「在這組裡的第幾個」(依樹狀順序),
         #    這樣 (路徑, 名稱, 序號) 在專案內必然唯一,跨庫還原才對得回來。
-        seen = {}
+        seen: dict = {}
         out = []
         for r in rows:
             if r["ItemType"] != "IType_SMD":
@@ -444,7 +445,7 @@ class SqlCatalog:
         目前只做「有沒有標記需要參考檔」的彙整,不做實際檔案存在檢查。
         """
         need = [s for s in smds if s["needs_ref"] and s["ref_file"]]
-        by_file = {}
+        by_file: dict = {}
         for s in need:
             by_file.setdefault(s["ref_file"], []).append(s["title"])
         return [{"ref_file": k, "smds": v} for k, v in sorted(by_file.items())]

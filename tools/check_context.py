@@ -62,18 +62,24 @@ def fn_body(src, name):
     nxt = re.search(r"\n    def ", rest)
     return rest[:nxt.start()] if nxt else rest
 
-check("connect() 換庫會作廢",
-      '_reset_context(' in fn_body(be, "connect"))
-check("open_project() 換專案會作廢",
-      '_reset_context(' in fn_body(be, "open_project"))
-check("connect() 會重算 ctx", "_update_context(" in fn_body(be, "connect"))
-check("open_project() 會重算 ctx", "_update_context(" in fn_body(be, "open_project"))
-check("_reset_context 換庫時丟掉 SQL 目錄",
-      "self.sql = None" in fn_body(be, "_reset_context"))
+base = read("acqua/backend_base.py")
+check("作廢只有一份(backend_base._reset_context 照 context.py 的名單清)",
+      "clear_values(" in fn_body(base, "_reset_context")
+      and "_drop_context_objects(" in fn_body(base, "_reset_context"))
+for label, src in (("com", be), ("mock", read("acqua/backend_mock.py"))):
+    check("[%s] 沒有自己另寫一份作廢" % label, "\n    def _reset_context(" not in src)
+    check("[%s] connect() 換庫會作廢" % label, "_reset_context(" in fn_body(src, "connect"))
+    check("[%s] open_project() 換專案會作廢" % label,
+          "_reset_context(" in fn_body(src, "open_project"))
+    check("[%s] connect() 會重算 ctx" % label, "_update_context(" in fn_body(src, "connect"))
+    check("[%s] open_project() 會重算 ctx" % label,
+          "_update_context(" in fn_body(src, "open_project"))
+check("[com] 換庫時丟掉 SQL 目錄",
+      "self.sql = None" in fn_body(be, "_drop_context_objects"))
 
 print("\n=== 3. 開跑前的最後一道閘 ===")
-check("run_smds() 驗證測項歸屬",
-      "_assert_rows_in_project(" in fn_body(be, "run_smds"))
+check("開跑前(_begin_batch)驗證測項歸屬",
+      "_assert_rows_in_project(" in fn_body(be, "_begin_batch"))
 check("_assert_rows_in_project 用 rProject 過濾",
       "rProject" in fn_body(be, "_assert_rows_in_project"))
 
@@ -158,16 +164,21 @@ ap = read("app.py")
 be = read("acqua/backend_com.py")
 cs = read("acqua/constants.py")
 
+# 逐項執行的流程只有一份(backend_base.run_smds),兩個後端只實作鉤子
 SIG = "def run_smds(self, row_ids, comment=None, hardware=None)"
-check("run_smds 收得到批次名稱與硬體設定切換點", SIG in be)
+_base = read("acqua/backend_base.py")
+check("run_smds 收得到批次名稱與硬體設定切換點", SIG in _base)
 check("run 路由把名稱傳下去", 'comment=comment' in ap)
-check("mock 後端簽名一致", SIG in read("acqua/backend_mock.py"))
+check("兩個後端都不另寫執行迴圈(只實作 _begin_batch / _measure_one)",
+      all("def run_smds" not in read(f) and "def _measure_one" in read(f)
+          and "def _begin_batch" in read(f)
+          for f in ("acqua/backend_com.py", "acqua/backend_mock.py")))
 check("run 路由照計畫算好硬體設定切換點再傳下去",
       "hwplan.switch_points(" in ap and "hardware=hw_switches" in ap)
 check("序列頁開跑時帶計畫的硬體設定", "switches, variables, hardware}" in pl)
-check("兩個後端都在每一筆前切硬體設定、跑完切回",
-      all("self.apply_hardware(smd)" in read(f) and "self.finish_hardware()" in read(f)
-          for f in ("acqua/backend_com.py", "acqua/backend_mock.py")))
+check("共用流程在每一筆前切硬體設定、跑完切回",
+      "self.apply_hardware(smd)" in fn_body(_base, "run_smds")
+      and "self.finish_hardware()" in fn_body(_base, "run_smds"))
 check("序列頁開跑時帶批次名稱", 'id="seq-name"' in pl and "comment, switches" in pl)
 check("runlog 記下批次名稱", '"comment": comment' in read("acqua/runlog.py"))
 

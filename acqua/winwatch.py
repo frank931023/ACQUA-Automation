@@ -59,6 +59,22 @@ ACQUA 跑到某些測項會開視窗等人操作。依**在一筆量測裡的角
     其他 ACQUA 視窗 → 量測中冒出來、沒有規則的 Tfrm* 一律問人(見最後一條規則)。
                      沒規則的視窗以前會讓那一筆安靜地卡到逾時
 
+問人沒人回答 → 這一筆有問題,收掉繼續(無人值守)
+──────────────────────────────────────────────
+量測中跳出要人決定的視窗,本身就代表這一筆不該在全自動裡跑 —— 它有問題。
+2026-12-23 實機:通道沒供電、沒接 USB 裝置 → 7.1.1 量到垃圾延遲 → 7.1.5 跳
+「Delay < 0, can't compensate delay.」等人。以前的做法是一直等,等到單筆逾時
+(900 秒)整批停下:過夜跑一個警告就毀掉整晚,而且 ACQUA 還卡著那個框。
+
+現在:問人的視窗等 `ask_grace` 秒(有人在旁邊就在網頁上回答,跟以前一樣),
+沒人回答就
+    ① 把內容記進 log(收掉之後就看不到了)
+    ② 按最不往前推的那顆:取消 > 關閉 > 確定(DISMISS_BUTTONS);都沒有就 WM_CLOSE。
+       逐項送,所以「取消」只取消這一筆,不會連累後面的
+    ③ 呼叫 on_give_up(info) —— 後端把這一筆標成「量測中有視窗沒人處理」,
+       結果照 ACQUA 的判定記,但跑完的摘要會列出來(跟硬體條件不對一樣的待遇)
+ask_grace=None 時不自動收(舊行為,只問人)。
+
 規則放在 config.json 的 blocking_windows,之後冒出新的對話框加一行即可。
 按鈕可以給多個候選字(不同語言的 ACQUA),依序找第一個存在的。
 """
@@ -68,9 +84,11 @@ import fnmatch
 import threading
 import time
 
+from .errors import best_effort
+
 try:
-    import win32gui
     import win32con
+    import win32gui
     import win32process
     _WIN32 = True
 except ImportError:                                     # pragma: no cover
@@ -120,6 +138,10 @@ BUTTON_CLASSES = {"button", "tbutton", "tbitbtn"}
 #: 放訊息文字的視窗類別。TRichEdit 是 TfrmResultView 的結果內容。
 TEXT_CLASSES = {"static", "edit", "tedit", "tmemo", "trichedit",
                 "richedit20w", "richedit50w", "tstatictext"}
+
+#: 沒人回答的視窗要收掉時,依序找第一顆存在的按鈕(見模組說明「問人沒人回答」)。
+#: 越前面越不往前推:取消 = 不照它的意思做,確定 = 只是「知道了」。
+DISMISS_BUTTONS = ["Cancel", "取消", "Close", "关闭", "關閉", "OK", "确定", "確定"]
 
 
 def acqua_pids():
@@ -276,7 +298,9 @@ def _accessible_texts(hwnd):
     try:
         import ctypes
         import uuid
+
         import pythoncom
+
         from .sqlcat import _ensure_com
         _ensure_com()
 
@@ -394,6 +418,9 @@ class WindowWatcher:
     on_change(list)   待決清單有變動(多了、被回答、被別人關掉)時呼叫,
                       參數是目前還在等的視窗,最早的在前。可能同時有好幾個
                       (例如殘留的錯誤對話框 + 這一筆的提示),不能只記最後一個。
+    ask_grace         問人的視窗等幾秒沒人回答就自己收掉(None = 一直等)
+    on_give_up(info)  收掉之後呼叫;info 帶 title / message / pressed(按了哪顆,
+                      "" = 送 WM_CLOSE)。在監看執行緒上呼叫 —— 不能碰 COM
     外部用 w.answer(hwnd, "close" / "click:<按鈕>" / "ignore") 回覆。
     dry_run=True 時只偵測與回報,絕不真的關視窗 —— 拿來驗規則用。
     """
@@ -402,13 +429,16 @@ class WindowWatcher:
     CLICK_RETRY_SEC = 3.0
 
     def __init__(self, rules=None, log=None, on_change=None,
-                 poll=0.4, dry_run=False, restrict_to_acqua=True):
+                 poll=0.4, dry_run=False, restrict_to_acqua=True,
+                 ask_grace=None, on_give_up=None):
         self.rules = list(rules or DEFAULT_RULES)
         self.log = log or (lambda *_a, **_k: None)
         self.on_change = on_change
         self.poll = float(poll)
         self.dry_run = bool(dry_run)
         self.restrict = bool(restrict_to_acqua)
+        self.ask_grace = None if ask_grace is None else float(ask_grace)
+        self.on_give_up = on_give_up
 
         self._stop = threading.Event()
         self._thread = None
@@ -422,6 +452,7 @@ class WindowWatcher:
         # 統計
         self.closed = []
         self.asked = []
+        self.gave_up = []              # 沒人回答、自己收掉的
 
     # ── 生命週期 ────────────────────────────────
     def start(self):
@@ -491,10 +522,8 @@ class WindowWatcher:
     # ── 內部 ────────────────────────────────────
     def _changed(self):
         if self.on_change:
-            try:
+            with best_effort("通知網頁「有視窗在等人」"):
                 self.on_change(self.snapshot())
-            except Exception:                           # noqa: BLE001
-                pass
 
     def _note_content(self, info):
         """動手之前把視窗內容記進 log —— 結果視窗的內容就是這一筆的佐證,
@@ -617,6 +646,8 @@ class WindowWatcher:
                          f"[{win['cls']}] {win['title']!r}{btn}", "warn")
                 self._changed()
 
+        self._give_up_unanswered()
+
         # 視窗不見了(不管是誰關的)就從待決清單移除,而且**忘掉處理過它** ——
         # Delphi 的表單關掉只是隱藏,下一筆會用**同一個 hwnd** 再顯示一次。
         # 2026-12-19 實測:第 2 筆的 TfrmResultView 跟第 1 筆同一個 hwnd,
@@ -631,10 +662,53 @@ class WindowWatcher:
             self._changed()
 
 
+    def _give_up_unanswered(self):
+        """問了 ask_grace 秒還沒人回答的視窗:記內容、收掉、回報(見模組說明)。"""
+        if self.ask_grace is None:
+            return
+        now = time.time()
+        with self._lock:
+            stale = [i for i in self.pending.values()
+                     if now - i.get("since", now) >= self.ask_grace]
+            for info in stale:
+                self.pending.pop(info["hwnd"], None)
+        for info in stale:
+            self._dismiss(info)
+        if stale:
+            self._changed()
+
+    def _dismiss(self, info):
+        msg = " | ".join(x.strip() for x in (info.get("message") or "").splitlines()
+                         if x.strip())
+        self.log(f"[winwatch] ✗ 等了 {self.ask_grace:.0f} 秒沒人處理 [{info['cls']}] "
+                 f"{info['title']!r}{(':' + msg[:200]) if msg else ''} —— "
+                 "這一筆標成有問題,收掉視窗繼續", "warn")
+        have = [_label(b) for b in (info.get("buttons") or [])]
+        pick = next((b for b in DISMISS_BUTTONS if b in have), "")
+        if self.dry_run:
+            self.log(f"[winwatch] (dry-run)本來會按 {pick or 'WM_CLOSE'!r}")
+            ok = True
+        elif pick:
+            ok = click_button(info["hwnd"], pick)
+            self.log(f"[winwatch] {'已按下' if ok else '按不到'} {pick!r} @ {info['title']!r}",
+                     "info" if ok else "warn")
+        else:
+            ok = False
+        if not ok and not self.dry_run:
+            pick = ""
+            self._close(info, why="沒人處理")
+        done = dict(info, pressed=pick)
+        self.gave_up.append(done)
+        if self.on_give_up:
+            with best_effort("回報「視窗沒人處理、已收掉」"):
+                self.on_give_up(done)
+
+
 # ── 自我測試:只看不關 ──────────────────────────────
 if __name__ == "__main__":                              # pragma: no cover
     import sys
-    sys.stdout.reconfigure(encoding="utf-8")
+    # 主控台一定是 TextIOWrapper(有 reconfigure)
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
     secs = int(sys.argv[1]) if len(sys.argv) > 1 else 10
     print("=== 目前 ACQUA 行程 ===")

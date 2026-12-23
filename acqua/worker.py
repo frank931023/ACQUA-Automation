@@ -29,7 +29,9 @@ import queue
 import threading
 import time
 import traceback
+from typing import Any, Callable, Optional
 
+from .errors import best_effort
 from .state import SharedState
 
 
@@ -40,8 +42,8 @@ class Command:
         self.name = name
         self.kwargs = kwargs
         self.done = threading.Event()
-        self.result = None
-        self.error = None
+        self.result: Any = None
+        self.error: Optional[BaseException] = None
 
     def wait(self, timeout=None):
         if not self.done.wait(timeout):
@@ -52,20 +54,23 @@ class Command:
 
 
 class AcquaWorker(threading.Thread):
-    def __init__(self, backend_factory, state: SharedState, config: dict):
+    def __init__(self, backend_factory, state: SharedState, config: dict, before_item=None):
         super().__init__(name="acqua-com-worker", daemon=True)
-        self._q = queue.Queue()
+        #: 每一筆送出前的鉤子(擺位),見 AcquaBackend.before_item。backend 建好就掛上,
+        #: 在 ready 之前 —— 以前是另一條執行緒等 ready 之後才掛,中間有空窗。
+        self._before_item = before_item
+        self._q: "queue.Queue[Command]" = queue.Queue()
         self._backend_factory = backend_factory
         self._config = config
         self.state = state
-        self.backend = None
+        self.backend: Any = None             # AcquaBackend;run() 一開始才建
         # ⚠️ 不能叫 _stop ——  threading.Thread 自己有一個內部方法叫
         #    _stop(),被屬性蓋掉之後 is_alive() 會在「執行緒已結束」
         #    那一刻丟 TypeError: 'Event' object is not callable。
         #    也就是剛好在最需要知道它死了的時候爆掉。
         self._stop_event = threading.Event()
         self.ready = threading.Event()
-        self.init_error = None
+        self.init_error: Optional[BaseException] = None
         #: 正在執行的命令名稱(閒置時為 None)。
         #: 用來分辨「state.running 是真的在跑」還是「上一輪死掉留下的旗標」。
         self._running_cmd = None
@@ -144,7 +149,10 @@ class AcquaWorker(threading.Thread):
             return []
         try:
             return self.backend.leftover_windows()
-        except Exception:                                   # noqa: BLE001
+        except Exception as exc:                            # noqa: BLE001
+            # 查不到 ≠ 乾淨。不擋開跑(查視窗本身壞掉不該讓整晚都跑不了),
+            # 但一定要講出來 —— 以前這裡安靜地回 [],閘門等於沒有
+            self.state.log(f"⚠️ 檢查 ACQUA 殘留視窗失敗,這一批沒有經過這道檢查:{exc}", "warn")
             return []
 
     def stop(self):
@@ -178,6 +186,7 @@ class AcquaWorker(threading.Thread):
     def run(self):
         try:
             self.backend = self._backend_factory(self.state, self._config)
+            self.backend.before_item = self._before_item
             self.backend.initialize()
             self.ready.set()
         except Exception as exc:                       # noqa: BLE001
@@ -219,10 +228,8 @@ class AcquaWorker(threading.Thread):
                 "⚠️ 工作執行緒結束時仍有量測在進行 —— "
                 "ACQUA 可能會停在 IsMeasuring=True。"
                 "請到 ACQUA 視窗確認並取消。", "error")
-        try:
+        with best_effort("後端收工(shutdown)"):
             self.backend.shutdown()
-        except Exception:                              # noqa: BLE001
-            pass
 
     def _dispatch(self, cmd: Command):
         handlers = {
@@ -270,8 +277,9 @@ class AcquaWorker(threading.Thread):
             cmd.done.set()
 
 
-def make_worker(config: dict, state: SharedState) -> AcquaWorker:
+def make_worker(config: dict, state: SharedState, before_item=None) -> AcquaWorker:
     kind = str(config.get("backend", "mock")).lower()
+    factory: Callable[..., Any]
     if kind == "com":
         from .backend_com import ComBackend
         factory = ComBackend
@@ -280,4 +288,4 @@ def make_worker(config: dict, state: SharedState) -> AcquaWorker:
         factory = MockBackend
     else:
         raise ValueError(f"config.backend 只能是 'mock' 或 'com',收到:{kind!r}")
-    return AcquaWorker(factory, state, config)
+    return AcquaWorker(factory, state, config, before_item=before_item)

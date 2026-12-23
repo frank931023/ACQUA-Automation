@@ -205,7 +205,7 @@ print("\n=== E. 需要專案 / 量測物件的動作有先檢查嗎 ===")
 # 這些 backend 方法沒有專案就一定失敗,必須自己先擋 —— 不然錯誤只進 log,
 # 前端會停在「準備中」等到超時(2026-08-21 踩過)。
 NEED = {
-    "run_smds": ("self.project is None", "self.mo is None"),
+    "_begin_batch": ("self.project is None", "self.mo is None"),   # run_smds 的第一步
     "list_smds": ("self.project is None",),
     "create_report": ("self.project is None", "self.mo is None"),
     "wizard_options": (),          # 走 SQL,專案標題不在也只是回空
@@ -589,13 +589,14 @@ check("resolve 帶回原本的位置", '"src": src' in _com and "src=i" in _mock
 check("執行時照送來的順序,不重排", "reorder" not in app_py and "regroup" not in app_py)
 
 # ── 執行時 ──
-check("鉤子不會拖垮整批", "def run_before_item" in _base
-      and "run_before_item" in _com and "run_before_item" in _mock)
+check("鉤子不會拖垮整批(共用流程走 run_before_item)", "def run_before_item" in _base
+      and "self.run_before_item(smd)" in _base)
 check("每一筆送出前都會經過擺位協調",
-      "worker.backend.before_item = setup_coord.before_item" in app_py)
+      "before_item=setup_coord.before_item" in app_py and "self.backend.before_item = self._before_item" in read("acqua/worker.py"))
 check("等換擺位時照樣打 COM 幫浦", "idle=self.pump" in _base)
-check("等換擺位時按 Stop 不會再送那一筆",
-      _com.count("等換擺位的時候按了 Stop") == 1 and _mock.count("等換擺位的時候按了 Stop") == 1)
+check("等換擺位時按 Stop 不會再送那一筆(流程只有一份)",
+      "# 等換擺位的時候按了 Stop" in _base
+      and "def run_smds" not in _com and "def run_smds" not in _mock)
 check("移動逾時讀得到設定", "move_timeout_sec" in app_py)
 # 作業跑完不會被清掉,只是 state 變成 "done"。拿 job 有沒有值當「還在動」
 # 的話,等待迴圈永遠等不到結束(2026-11-16 真機實測踩到)。
@@ -612,8 +613,7 @@ check("結果本身帶擺位標記", '"setup_warn": warn' in _state)
 check("runs/current.json 也帶", "setup_warn" in _runlog)
 check("摘要有疑慮筆數", '"setup_warn": sum(' in _state)
 check("跑完會再列一次清單", "def log_setup_warnings" in _base)
-check("兩個後端的結束訊息都帶",
-      "筆擺位未套用" in _com and "筆擺位未套用" in _mock)
+check("結束訊息帶擺位未套用(共用流程)", "筆擺位未套用" in _base)
 check("CSV 匯出帶這一欄", '"setup_not_applied"' in app_py)
 check("報告旁邊附警告清單", "_write_setup_warning_note" in app_py)
 check("執行畫面看得到", 'id="r-setupwarn"' in _pl)

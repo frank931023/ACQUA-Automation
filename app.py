@@ -9,6 +9,7 @@
 """
 import argparse
 import csv
+import functools
 import io
 import json
 import os
@@ -17,20 +18,25 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
+import uuid
+from typing import Any, Dict
 
 from flask import (Blueprint, Flask, Response, jsonify, render_template,
                    request)
+from werkzeug.exceptions import HTTPException
 
 from acqua.labcore import PAIR_LABELS as MIC_PAIR_LABELS
 from acqua import env as env_settings
 from acqua.crane import local_address_toward, make_crane
+from acqua.errors import AcquaError, best_effort
 from acqua.context import project_id_of
 from acqua.mccreport import MccReports
 from acqua.mccsettings import NAME_RULE, MccSettings
 from acqua.prefs import Prefs
 from acqua.runlog import RunLog
 from acqua.setupcoord import SetupCoordinator, switches_for_run
-from acqua.state import SharedState
+from acqua.state import SharedState, attach_logging
 from acqua.testplans import TestPlans, carry_switches, source_of, switches_of
 from acqua.worker import make_worker
 
@@ -38,30 +44,34 @@ from acqua.worker import make_worker
 # 這裡強制 stdout/stderr 走 UTF-8,印不出來的字元退化成 ? 而不是例外。
 for _s in (sys.stdout, sys.stderr):
     try:
-        _s.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+        _s.reconfigure(encoding="utf-8", errors="replace")   # type: ignore[union-attr]
+    except (AttributeError, ValueError):
+        pass        # 被導向成不是文字主控台的東西(沒有 reconfigure)—— 那就沒有編碼問題
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+#: 執行期資料放哪:計畫(plans/)、prefs.json、mcc_settings.json、runs/、logs/、reports/。
+#: 預設就是專案資料夾。ACQUA_DATA_DIR 可以指到別處 —— 自動測試用暫存資料夾,
+#: 才不會蓋掉正式的資料(以前 API 測試會覆寫真的 prefs.json,所以一直沒有 API 測試)。
+DATA_DIR = os.path.abspath(os.environ.get("ACQUA_DATA_DIR") or BASE_DIR)
 
 app = Flask(__name__)
 state = SharedState()
 worker = None
-config = {}
+config: dict = {}
 # 測試計畫存在本地 plans/ 資料夾,不寫回 ACQUA 資料庫
-plans = TestPlans(BASE_DIR)
-prefs = Prefs(BASE_DIR)
+plans = TestPlans(DATA_DIR)
+prefs = Prefs(DATA_DIR)
 # ⚙ 設定頁:MCC 位址與擺位名稱清單(名稱 = 送給 MCC 的 setup_id)。
 # 擺位實際對到哪些軸、怎麼走,只有 MCC 知道 —— 見 acqua/setupcoord.py。
-mcc_settings = MccSettings(BASE_DIR)
+mcc_settings = MccSettings(DATA_DIR)
 #: MCC 送回來的回報(先只記進 logs/mcc_reports.md,見 acqua/mccreport.py)
-mcc_reports = MccReports(BASE_DIR)
-#: 機構橋接。由 main() 建起來(import 時就連線會讓 `python -c "import app"`
+mcc_reports = MccReports(DATA_DIR)
+#: 機構橋接。由 start_services() 建起來(import 時就連線會讓 `python -c "import app"`
 #: 也去打網路);⚙ 設定頁改了 MCC 位址就重建(_rebuild_bridge)。
 bridge = None
-#: 這個服務自己的 port —— 組 MCC 回報網址用。main() 讀完設定才知道。
-_web = {"port": 5000, "host": "127.0.0.1"}
-#: 擺位協調:Plan 的切換點 -> 叫 MCC 換擺位。橋接與逾時在 main() 接上。
+#: 這個服務自己的 port —— 組 MCC 回報網址用。start_services() 讀完設定才知道。
+_web: Dict[str, Any] = {"port": 5000, "host": "127.0.0.1"}
+#: 擺位協調:Plan 的切換點 -> 叫 MCC 換擺位。橋接與逾時在 start_services() 接上。
 setup_coord = SetupCoordinator(state)
 
 #: 最後一次收到請求的時間。閒置退出用 —— 見 _idle_watchdog。
@@ -76,6 +86,30 @@ def _mark_seen():
 # ACQUA 測試自動化整組掛在 /acqua 底下 —— 頁面與 API 都是。
 # 好處:網址一看就知道屬於哪個子系統,以後要再加別的模組也不會打架。
 acqua_bp = Blueprint("acqua", __name__, url_prefix="/acqua")
+
+
+# ── 錯誤:全部路由同一套(分類見 acqua/errors.py)───────────
+@app.errorhandler(AcquaError)
+def _known_error(exc):
+    """已知類型的錯誤 → {ok: false, error} + 它自己的狀態碼(400 / 404 / 409 / 502)。"""
+    return jsonify(ok=False, error=str(exc)), exc.http_status
+
+
+@app.errorhandler(Exception)
+def _unexpected_error(exc):
+    """沒預期的例外 → JSON 500 帶錯誤編號;同一個編號與 traceback 記進日誌。
+
+    以前回的是 Flask 的 HTML 錯誤頁,前端只會顯示「Response was not valid JSON」,
+    日誌裡也沒有對得起來的線索。404 / 405 這類 HTTP 錯誤照 Flask 原本的處理。
+    """
+    if isinstance(exc, HTTPException):
+        return exc
+    ref = uuid.uuid4().hex[:8]
+    state.log("✗ 未預期的錯誤 [%s] %s %s:%s: %s" % (
+        ref, request.method, request.path, type(exc).__name__, exc), "error")
+    state.log(traceback.format_exc(), "error")
+    return jsonify(ok=False, ref=ref,
+                   error="Internal error [%s]: %s - see the log" % (ref, exc)), 500
 
 
 # ── 設定 ────────────────────────────────────────────
@@ -122,16 +156,36 @@ class StepRunner:
                        state=state.snapshot(), **extra), 400
 
 
+def _worker_problem():
+    """工作執行緒能不能用。不能 → (JSON 回應, 狀態碼);能 → None。
+
+    碰到工作執行緒的路由一律走這一支(_cmd 與 @_needs_worker)。以前每支路由各寫
+    一份 `if worker is None`,/api/cancel 漏了 —— 服務還在啟動時按 Stop 會回 500。
+    """
+    if worker is None or not worker.ready.is_set():
+        return jsonify(ok=False, error="Worker thread is not ready"), 503
+    if worker.init_error:
+        return jsonify(ok=False, error=f"Backend initialisation failed: {worker.init_error}"), 500
+    return None
+
+
+def _needs_worker(fn):
+    """路由裝飾器:工作執行緒不能用就直接回 _worker_problem() 的結果。"""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        return _worker_problem() or fn(*args, **kwargs)
+    return wrapper
+
+
 def _cmd(_cmd_name, timeout=600, **kwargs):
     """下命令並等待結果,統一轉成 JSON 回應。
 
     第一個參數刻意加底線前綴 —— 指令的 kwargs 裡本來就可能有 name
     (例如切換硬體設定),同名會撞成 TypeError。
     """
-    if worker is None or not worker.ready.is_set():
-        return jsonify(ok=False, error="Worker thread is not ready"), 503
-    if worker.init_error:
-        return jsonify(ok=False, error=f"Backend initialisation failed: {worker.init_error}"), 500
+    problem = _worker_problem()
+    if problem:
+        return problem
     try:
         result = worker.submit(_cmd_name, **kwargs).wait(timeout=timeout)
         return jsonify(ok=True, result=result, state=state.snapshot())
@@ -305,7 +359,7 @@ def _settings_view():
             "report_url": _report_url(),
             "listens_local_only": _web["host"] in ("127.0.0.1", "localhost", "::1"),
             "reports": mcc_reports.recent()[:20],
-            "reports_file": os.path.relpath(mcc_reports.path, BASE_DIR)}
+            "reports_file": os.path.relpath(mcc_reports.path, DATA_DIR)}
 
 
 @acqua_bp.route("/api/settings")
@@ -465,6 +519,7 @@ def api_databases():
 
 
 @acqua_bp.route("/api/restore", methods=["POST"])
+@_needs_worker
 def api_restore():
     """換庫之後把上次在這個資料庫用的專案 / 量測物件 / 測項接回來。
 
@@ -545,10 +600,9 @@ def api_select_mo():
             if not k.startswith("_") and v}
     meta.update(body.get("metadata") or {})
     if meta:
-        try:
+        # metadata 寫入失敗不該擋住主流程(worker 也會記下命令失敗的細節)
+        with best_effort("寫量測物件的 metadata"):
             worker.submit("write_metadata", props=meta).wait(timeout=60)
-        except Exception:                               # noqa: BLE001
-            pass    # metadata 寫入失敗不該擋住主流程,錯誤已經記進日誌
 
     s = state.snapshot()
     prefs.remember(s.get("server"), s.get("database"), mo=title)
@@ -608,7 +662,17 @@ def api_predict():
                 variables=body.get("variables") or {})
 
 
+def _unknown_setups(switches) -> list:
+    """送來的切換點裡,不在 ⚙ 設定頁清單上的擺位名稱(排序、去重)。"""
+    out = set()
+    for sw in switches or []:
+        if isinstance(sw, dict) and sw.get("setup_id") and not mcc_settings.find(sw["setup_id"]):
+            out.add(str(sw.get("setup_name") or sw["setup_id"]))
+    return sorted(out)
+
+
 @acqua_bp.route("/api/run", methods=["POST"])
+@_needs_worker
 def api_run():
     """[*] 唯一的執行入口:逐項送出勾選的測項。
 
@@ -677,13 +741,38 @@ def api_run():
                       + (" - %s" % w["message"][:120] if w.get("message") else "")
                       for w in left)), 409
 
+    # ⭐ 會拒絕開跑的檢查**全部在動到任何東西之前**做完(擺位名稱、硬體設定名稱)。
+    #    以前硬體設定名稱不對是在 DUT 屬性已經寫進 ACQUA、擺位協調已經重設之後
+    #    才回 409 —— 拒絕了卻留下改過的狀態。
+    unknown = _unknown_setups(body.get("switches"))
+    if unknown:
+        return jsonify(ok=False, error="Setup(s) not in the ⚙ Settings list: %s - nothing was run."
+                       % ", ".join(unknown)), 409
+    from acqua import hwplan
+    try:
+        hw_map = hwplan.clean(body.get("hardware"))
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    hw_overview = None
+    if hw_map:
+        try:
+            hw_overview = worker.submit("hardware_overview").wait(timeout=60)
+        except Exception as exc:                            # noqa: BLE001
+            return jsonify(ok=False, error="Could not read ACQUA's hardware "
+                                           "settings - nothing was run: %s" % exc), 409
+        bad = hwplan.unknown_names(hw_map, hw_overview.get("available"))
+        if bad:
+            return jsonify(ok=False, error=(
+                "This plan uses hardware setting(s) ACQUA does not have: %s - "
+                "nothing was run. Fix them in the plan editor." % ", ".join(bad))), 409
+    variables = body.get("variables") or {}
+    if not isinstance(variables, dict):
+        return jsonify(ok=False, error="variables must be an object"), 400
+
     # ⭐ DUT 屬性(精靈的答案)先寫進 ACQUA,讀回來比對過才開跑。
     #    精靈測項被排除了,不寫的話 ACQUA 用的是上一台受測物留下的值,
     #    而且不會報錯。單次執行與序列的每一步都走這裡。
     #    沒給 = 不動 ACQUA 的變數(舊計畫沒存 DUT 屬性)。
-    variables = body.get("variables") or {}
-    if not isinstance(variables, dict):
-        return jsonify(ok=False, error="variables must be an object"), 400
     if variables:
         try:
             worker.submit("apply_dut_props", values=variables).wait(timeout=180)
@@ -733,7 +822,7 @@ def api_run():
     # 順序照送來的,不重排 —— 切換點是人放的,重排就對不上了。
     # 掛著切換點的那一筆被條件排除時,切換點移到下一筆真的會送的 ——
     # 丟掉的話,後面整段會在錯的擺位量。
-    switches, unknown = {}, []
+    switches = {}
     keep = set(row_ids)
     for sw in body.get("switches") or []:
         try:
@@ -747,40 +836,18 @@ def api_run():
             state.log("⚠️ 切換點「%s」後面的測項都被條件排除,不會換" % (
                 sw.get("setup_name") or sw["setup_id"]), "warn")
             continue
-        hit = mcc_settings.find(sw["setup_id"])
-        if hit is None:
-            unknown.append(str(sw.get("setup_name") or sw["setup_id"]))
-            continue
-        switches[nxt] = {"id": hit["name"], "name": hit["name"]}   # 照清單的寫法送給 MCC
-    if unknown:
-        # 開跑前的檢查(/api/setup-preflight)本來就會擋;這裡是最後一道
-        return jsonify(ok=False, error="Setup(s) not in the ⚙ Settings list: %s - nothing was run."
-                       % ", ".join(sorted(set(unknown)))), 409
+        name = mcc_settings.find(sw["setup_id"])["name"]       # 上面驗過一定在清單裡
+        switches[nxt] = {"id": name, "name": name}             # 照清單的寫法送給 MCC
     setup_coord.begin(switches)
 
     # 硬體設定(以 MMD 為單位,見 acqua/hwplan.py):跨進要換的資料夾就切。
     #   計畫指定了 ACQUA 裡沒有的名稱 → 整批不開跑(這是設定錯,過夜跑下去全部白量)
     #   資料夾在 ACQUA 裡自己指定了 → ACQUA 用它自己的,我們不切,講清楚
-    from acqua import hwplan
-    try:
-        hw_map = hwplan.clean(body.get("hardware"))
-    except ValueError as exc:
-        return jsonify(ok=False, error=str(exc)), 400
     hw_switches = {}
     if hw_map:
-        try:
-            ov = worker.submit("hardware_overview").wait(timeout=60)
-        except Exception as exc:                            # noqa: BLE001
-            return jsonify(ok=False, error="Could not read ACQUA's hardware "
-                                           "settings - nothing was run: %s" % exc), 409
-        bad = hwplan.unknown_names(hw_map, ov.get("available"))
-        if bad:
-            return jsonify(ok=False, error=(
-                "This plan uses hardware setting(s) ACQUA does not have: %s - "
-                "nothing was run. Fix them in the plan editor." % ", ".join(bad))), 409
         by_id = {s["row_id"]: s for s in (state.smds or [])}
         hw_switches, ignored = hwplan.switch_points(
-            [by_id[r] for r in row_ids if r in by_id], hw_map, ov.get("acqua_own"))
+            [by_id[r] for r in row_ids if r in by_id], hw_map, hw_overview.get("acqua_own"))
         for x in ignored:
             state.log("⚠️ 資料夾「%s」在 ACQUA 裡自己指定了硬體設定「%s」,ACQUA 會用它 ——"
                       "計畫要的「%s」不會生效" % (x["path"], x["acqua"], x["wanted"]), "warn")
@@ -843,8 +910,9 @@ def api_health():
 
     def probe(cmd, needle, timeout=8):
         try:
+            # check=False:非 0 結束碼也照讀輸出(找不到服務時 sc 會回非 0)
             out = subprocess.run(cmd, capture_output=True, text=True,
-                                 timeout=timeout).stdout
+                                 timeout=timeout, check=False).stdout
             return needle in out
         except Exception:                                   # noqa: BLE001
             return None                                     # 查不到,不當作失敗
@@ -897,12 +965,8 @@ def api_shutdown():
     def bye():
         import time as _tt
         _tt.sleep(0.4)          # 讓這個回應先送出去
-        try:
-            if worker:
-                worker.stop()
-                worker.join(timeout=8)
-        except Exception:                                   # noqa: BLE001
-            pass
+        with best_effort("收工(停工作執行緒)"):
+            stop_services()
         os._exit(0)
 
     threading.Thread(target=bye, daemon=True).start()
@@ -949,16 +1013,15 @@ def api_clear_run():
     state.set(running=False, cancel_requested=False, paused=False,
               current=None, progress=None, blocking_window=None)
     if state.runlog:
-        try:
+        with best_effort("把執行紀錄標成已中止"):
             state.runlog.finish(canceled=True)
-        except Exception:                                   # noqa: BLE001
-            pass
     state.log("已清除本服務的執行紀錄"
               + ("(原本卡在執行中,但工作執行緒其實是閒的)" if stale else ""), "warn")
     return jsonify(ok=True, was_stale=stale, state=state.snapshot())
 
 
 @acqua_bp.route("/api/cancel", methods=["POST"])
+@_needs_worker
 def api_cancel():
     """[*] 中止。真的中止 —— run_smds 的迴圈不送下一筆就停了,在途的那一筆會跑完。"""
     worker.request_cancel()
@@ -966,23 +1029,21 @@ def api_cancel():
 
 
 @acqua_bp.route("/api/pause", methods=["POST"])
+@_needs_worker
 def api_pause():
     """[*] 暫停(可恢復)。停在兩筆之間,在途的那一筆會跑完。"""
-    if worker is None:
-        return jsonify(ok=False, error="Worker thread is not ready"), 503
     worker.request_pause()
     return jsonify(ok=True)
 
 
 @acqua_bp.route("/api/resume", methods=["POST"])
+@_needs_worker
 def api_resume():
     """[*] 從暫停接回去繼續跑。
 
     暫停 = 停掉視窗監看器,量測停在對話框前面;
     繼續 = 監看器開回來,那些對話框又會被處理,量測自然往下走。
     """
-    if worker is None:
-        return jsonify(ok=False, error="Worker thread is not ready"), 503
     worker.request_resume()
     return jsonify(ok=True)
 
@@ -1004,8 +1065,9 @@ def api_blocking():
     # ⚠️ 不能走 _cmd()/命令佇列 —— run_smds 正阻塞著工作執行緒,
     #    排進去的命令要等整批跑完才會被處理。而阻塞視窗只在量測進行中
     #    才出現,排隊等於永遠不會被回答。
-    if worker is None:
-        return jsonify(ok=False, error="Worker thread is not ready"), 503
+    problem = _worker_problem()
+    if problem:
+        return problem
     try:
         ok = worker.answer_blocking(hwnd, action)
     except Exception as exc:                                # noqa: BLE001
@@ -1093,15 +1155,8 @@ def api_plan_switches(plan_id):
     if plan is None:
         return jsonify(ok=False, error="Plan not found"), 404
     body = request.get_json(silent=True) or {}
-    items = plan.get("items") or []
-    switches = body.get("switches") or []
-    for sw in switches:
-        try:
-            int(sw.get("index"))
-        except (TypeError, ValueError):
-            return jsonify(ok=False, error="index must be a number"), 400
-    try:
-        d = plans.set_switches(plan_id, switches)
+    try:                                    # 格式與名稱規則都在 set_switches 檢查
+        d = plans.set_switches(plan_id, body.get("switches") or [])
     except ValueError as exc:
         return jsonify(ok=False, error=str(exc)), 400
     state.log("計畫「%s」的切換點:%s" % (
@@ -1149,6 +1204,9 @@ def api_plan_dut(plan_id):
 
     variables = plan.get("variables") or {}
     if state.snapshot().get("backend") == "mock":
+        problem = _worker_problem()
+        if problem:
+            return problem
         groups = worker.submit("wizard_options").wait(timeout=30)
         return jsonify(ok=True, groups=groups, scopes=state.snapshot().get("wizard_scopes"),
                        variables=variables, not_for_dut=[], defaults=[], numbers={},
@@ -1243,6 +1301,7 @@ def api_plan_mos(plan_id):
 
 
 @acqua_bp.route("/api/plans/<plan_id>/prepare", methods=["POST"])
+@_needs_worker
 def api_plan_prepare(plan_id):
     """把 ACQUA 切到這個計畫需要的位置,並算出它對應到哪些 row_id。
 
@@ -1405,7 +1464,7 @@ def api_hardware():
 
 def _report_stage_dir() -> str:
     """報告的暫存資料夾。ACQUA 一律先產到這裡,再由使用者決定存去哪。"""
-    d = os.path.join(BASE_DIR, (config.get("report") or {}).get("output_dir", "reports"))
+    d = os.path.join(DATA_DIR, (config.get("report") or {}).get("output_dir", "reports"))
     os.makedirs(d, exist_ok=True)
     return os.path.abspath(d)
 
@@ -1555,13 +1614,14 @@ def api_results_csv():
     # setup_not_applied 這一欄是計畫書防線 ⑤ —— 匯出去的檔案也要看得出
     # 哪幾筆可能是在錯誤的位置量到的,不然只有網頁上看得到就等於沒警告。
     w.writerow(["timestamp", "smd_title", "row_id", "status", "result",
-                "retries", "setup_not_applied", "hardware_warning", "result_source"])
+                "retries", "setup_not_applied", "hardware_warning", "window_warning",
+                "result_source"])
     for r in snap["results"]:
         w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"])),
                     r["title"], r["row_id"], r["status"],
                     "PASS" if r["passed"] else "FAIL", r["retries"],
                     r.get("setup_warn") or "", r.get("hw_warn") or "",
-                    r.get("source") or ""])
+                    r.get("window_warn") or "", r.get("source") or ""])
     return Response(
         "﻿" + buf.getvalue(),          # BOM,讓 Excel 正確辨識 UTF-8
         mimetype="text/csv; charset=utf-8",
@@ -1611,25 +1671,54 @@ def _idle_watchdog(seconds, port):
                 continue        # 有測試在跑 —— 關頁不該讓它停
             print(f"\nIdle for {int(idle)}s with nothing running - shutting down, "
                   f"port {port} released.\nRun again when you need it.")
-            try:
-                if worker:
-                    worker.stop()
-                    worker.join(timeout=8)
-            except Exception:                                # noqa: BLE001
-                pass
+            stop_services()
             # werkzeug 的開發伺服器沒有乾淨的關閉入口,而該收的
-            # (COM、SQL 連線)worker.stop() 已經處理過了。
+            # (COM、SQL 連線)stop_services() 已經處理過了。
             os._exit(0)
 
     th = threading.Thread(target=loop, name="idle-watchdog", daemon=True)
     th.start()
 
 
+# 所有路由都定義完了才註冊 —— Flask 不讓已註冊的 blueprint 再加路由。
+# 放在模組層級(以前在 main() 裡):`import app` 之後 /acqua 的路由就在,測試才測得到。
+app.register_blueprint(acqua_bp)
+
+
+def start_services(cfg: dict, port=None):
+    """啟動服務需要的一切:機構橋接、執行紀錄、COM 工作執行緒(含擺位鉤子)。不開 HTTP。
+
+    main() 與自動測試共用這一支 —— 測試起的就是正式的那一套,只是 backend 換成 mock。
+    回傳工作執行緒;呼叫端自己決定要不要等 worker.ready。
+    """
+    global worker, config
+    config = cfg
+    attach_logging(state)                   # acqua.* 的 warning 進網頁日誌
+    web = cfg.get("web", {})
+    _web["port"] = int(port or web.get("port", 5000))
+    _web["host"] = web.get("host", "127.0.0.1")
+    _rebuild_bridge()
+    setup_coord.move_timeout = float((cfg.get("setup_controller") or {})
+                                     .get("move_timeout_sec", 900))
+    state.runlog = RunLog(DATA_DIR)
+    # 擺位鉤子:每一筆測項送出前,需要的話先把機構移到位。由這一端注入而不是讓
+    # backend 自己做 —— 機構橋接活在 Flask 這一端,backend 只該管 ACQUA。
+    worker = make_worker(cfg, state, before_item=setup_coord.before_item)
+    worker.start()
+    return worker
+
+
+def stop_services(timeout: float = 8.0) -> None:
+    """收工:停工作執行緒(它會收掉 COM / SQL)、關機構橋接。可以重複呼叫。"""
+    if worker is not None:
+        worker.stop()
+        if worker.is_alive():
+            worker.join(timeout=timeout)
+    if bridge is not None:
+        bridge.close()
+
+
 def main():
-    global worker, config, bridge
-
-    app.register_blueprint(acqua_bp)
-
     ap = argparse.ArgumentParser()
     ap.add_argument("--config")
     ap.add_argument("--backend", choices=["mock", "com"])
@@ -1640,48 +1729,30 @@ def main():
                     help="伺服器起來之後自動開瀏覽器")
     args = ap.parse_args()
 
-    config = env_settings.load_config(BASE_DIR, args.config)
-    for line in (config.get("_env_overrides") or []):
+    cfg = env_settings.load_config(BASE_DIR, args.config)
+    for line in (cfg.get("_env_overrides") or []):
         print("[.env] %s" % line)
     if args.backend:
-        config["backend"] = args.backend
+        cfg["backend"] = args.backend
 
-    print(f"config : {config.get('_loaded_from')}")
-    print(f"backend: {config.get('backend')}")
-    if config.get("backend") == "mock":
+    print(f"config : {cfg.get('_loaded_from')}")
+    print(f"backend: {cfg.get('backend')}")
+    if cfg.get("backend") == "mock":
         print("         (mock - does not talk to a real ACQUA)")
+    if DATA_DIR != BASE_DIR:
+        print(f"data   : {DATA_DIR}")
 
+    start_services(cfg, port=args.port)
     # 機構橋接:⚙ 設定頁的 MCC 位址空的就用模擬(假裝送出、假裝成功)。刻意印出來 ——
     # 「我以為機構有動,其實是模擬的」是這類系統最貴的誤會。
-    web = config.get("web", {})
-    _web["port"] = args.port or int(web.get("port", 5000))
-    _web["host"] = web.get("host", "127.0.0.1")
-    sc = config.get("setup_controller") or {}
-    _rebuild_bridge()
     print("crane  : %s" % (mcc_settings.base_url() if bridge.kind == "http"
                            else "mock (setup switches are pretended, nothing is sent - "
                                 "set the MCC address in Settings to use the MCC)"))
-
-    state.runlog = RunLog(BASE_DIR)
     pending = state.runlog.unfinished()
     if pending:
         print(f"[!] Unfinished run found: "
               f"{pending['done_count']}/{pending['total']} done, "
               f"{pending['remaining_count']} left")
-
-    worker = make_worker(config, state)
-    worker.start()
-
-    # 擺位鉤子:每一筆測項送出前,需要的話先把機構移到位。
-    # 掛在這裡而不是讓 backend 自己做 —— 機構橋接活在 Flask 這一端,
-    # backend 只該管 ACQUA。等 ready 之後 worker.backend 才存在。
-    setup_coord.move_timeout = float(sc.get("move_timeout_sec", 900))
-
-    def _attach_setup_hook():
-        if worker.ready.wait(timeout=320) and worker.backend is not None:
-            worker.backend.before_item = setup_coord.before_item
-
-    threading.Thread(target=_attach_setup_hook, daemon=True).start()
 
     if not worker.ready.wait(timeout=320):
         print("[!] Worker start-up timed out - the web UI still starts so you can read the log")
@@ -1697,7 +1768,7 @@ def main():
     busy = probe.connect_ex(("127.0.0.1", port)) == 0
     probe.close()
     if busy:
-        worker.stop()
+        stop_services()
         raise SystemExit(
             f"\n[x] Port {port} is already in use.\n"
             f"  A second copy would fight the first one over the same ACQUA.\n"
@@ -1719,7 +1790,9 @@ def main():
         _idle_watchdog(idle, port)
 
     # use_reloader=False —— 重載器會 fork 出第二個行程,COM 執行緒會被開兩份
-    app.run(host=host, port=port, threaded=True, use_reloader=False, debug=False)
+    # load_dotenv=False —— .env 由 acqua/env.py 讀(含型別轉換與優先順序),不要 Flask 再讀一次
+    app.run(host=host, port=port, threaded=True, use_reloader=False, debug=False,
+            load_dotenv=False)
 
 
 if __name__ == "__main__":

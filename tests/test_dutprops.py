@@ -235,3 +235,60 @@ def test_parent_folder_that_is_off_excludes_its_items():
     assert not run_check(TREE2, [5], {"HRT_available": True},
                          settable={"HRT_available"})["excluded"]
     assert "HATS folder" in chk["excluded"][0]["why"]
+
+
+# ── 從條件式反推變數(讀不到表單的精靈)的邊界 ───────────────────
+
+def test_scan_classifies_variables_by_how_the_conditions_use_them():
+    rows = [_row(1, 1, 2, "IType_SMD", "a", _cond("", 0, "x")),       # 沒有名字 → 不算
+            _row(2, 3, 4, "IType_SMD", "b", _cond("Mode", 0, "A")),   # == 值 → 單選
+            _row(3, 5, 6, "IType_SMD", "c", _cond("Gain", 0)),        # == 沒有值 → 數字
+            _row(4, 7, 8, "IType_SMD", "d", _cond("Flag", 6)),        # 為真 → 勾選
+            _row(5, 9, 10, "IType_SMD", "e", _cond("Lvl_MAX", 2, "3"))]  # 只有 >= → 量測算的
+    kinds = {x["name"]: x["kind"] for x in wz.scan_variables(rows)}
+    assert kinds == {"Mode": "choice", "Gain": "number", "Flag": "bool"}
+    assert [x["name"] for x in wz.scan_variables(rows, prefixes=["Mo"])] == ["Mode"]
+
+
+def test_same_wizard_in_two_folders_is_asked_once():
+    tree = TREE_W + [dict(TREE_W[0], idTreeItem=10, LeftNode=3, RightNode=4)]
+    groups, scopes = wz.build_wizard(tree, {9: {"file": "w.py", "source": SRC},
+                                            10: {"file": "w.py", "source": SRC}})
+    assert [g["title"] for g in groups] == ["Type", "Range"]
+
+
+def test_configured_scope_groups_inferred_variables_and_the_rest_go_to_other():
+    rows = [_row(1, 1, 2, "IType_SMD", "a", _cond("BGN_desk", 6)),
+            _row(2, 3, 4, "IType_SMD", "b", _cond("HRT_on", 6))]
+    groups, scopes = wz.build_wizard(rows, {}, {"_comment": "ignored", "BGN Wizard": ["BGN_"],
+                                                "Broken": "not-a-list"})
+    assert [(g["title"], [x["name"] for x in g["items"]]) for g in groups] == [
+        ("BGN Wizard", ["BGN_desk"]),
+        ("Other variables the item conditions use", ["HRT_on"])]
+    assert scopes == {"BGN Wizard": ["BGN_desk"]}
+
+
+def test_inferred_box_given_in_the_plan_is_written_as_given():
+    writes, _, notes = wz.dut_writes({"BGN_premium": True}, INFERRED,
+                                     [_cur("BGN_premium", False), _cur("BGNSoftware", "HAE")])
+    assert writes["BGN_premium"] is True
+    assert any("BGNSoftware" in n and "沿用" in n for n in notes)
+
+
+def test_truthy_reads_acqua_strings_like_a_person_would():
+    assert [wz._truthy(v) for v in ("1", "yes", "On", "0", "false", "", "none")] == [
+        True, True, True, False, False, False, False]
+
+
+def test_plan_report_without_any_wizard_and_with_junk_rows():
+    rep = wz.plan_dut_report([_row(3, 1, 2, "IType_SMD", "Always")], ITEMS, {})
+    assert rep["groups"] == [] and rep["not_for_dut"] == []
+    rep = wz.plan_dut_report(TREE, [{"row_id": "x"}, {"row_id": None}] + ITEMS,
+                             {"T": "Shared", "R1": True}, SCRIPTS)
+    assert [x["index"] for x in rep["not_for_dut"]] == [2]
+
+
+def test_unset_choice_that_acqua_does_not_have_is_left_alone():
+    writes, _, notes = wz.dut_writes({}, INFERRED, [])
+    assert "BGNSoftware" not in writes and not any("BGNSoftware" in n for n in notes)
+    assert writes["BGN_premium"] is False                 # 勾選題不存在 → 建成 False(既有規則)

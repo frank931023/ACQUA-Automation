@@ -35,6 +35,21 @@ ACQUA 的資料庫裡沒有任何硬體設定欄位,硬體狀態在 labCORE 那�
 """
 from __future__ import annotations
 
+import logging
+from typing import Optional
+
+from .errors import ExternalError
+
+log = logging.getLogger(__name__)
+_warned = set()
+
+
+def _warn_once(msg: str) -> None:
+    """同一句警告只記一次(量測中每幾秒取樣一次,不能洗版)。"""
+    if msg not in _warned:
+        _warned.add(msg)
+        log.warning(msg)
+
 PROGID = "MfeControlLib.LabCoreControl"
 
 #: ELabCorePolarizationVoltage
@@ -50,7 +65,7 @@ PAIR_LABELS = {"1-2": "Channels 1 & 2", "3-4": "Channels 3 & 4"}
 DEFAULT_PAIR = "1-2"
 
 
-class LabCoreUnavailable(RuntimeError):
+class LabCoreUnavailable(ExternalError):
     """連不上 labCORE。呼叫端自己決定要不要當成致命錯誤。"""
 
 
@@ -62,7 +77,7 @@ def connect():
     try:
         import win32com.client as w
     except ImportError as exc:                              # noqa: BLE001
-        raise LabCoreUnavailable("沒有 pywin32:%s" % exc)
+        raise LabCoreUnavailable("沒有 pywin32:%s" % exc) from exc
 
     try:
         ctrl = w.Dispatch(PROGID)
@@ -78,7 +93,7 @@ def connect():
     except LabCoreUnavailable:
         raise
     except Exception as exc:                                # noqa: BLE001
-        raise LabCoreUnavailable(str(exc))
+        raise LabCoreUnavailable(str(exc)) from exc
 
 
 def routed_mic_channels(dev) -> list:
@@ -116,7 +131,7 @@ def wiring(dev) -> list:
     return sorted(out)
 
 
-def read_usb(dev) -> dict:
+def read_usb(dev) -> Optional[dict]:
     """USB Audio Host 區塊的現況。沒有這個區塊就回 None。
 
     跟麥克風供電一樣:ACQUA 不碰這裡。目前只讀不寫 —— 要寫的時候
@@ -226,7 +241,9 @@ def condition_issues() -> list:
     """
     try:
         dev, mic = connect()
-    except LabCoreUnavailable:
+    except LabCoreUnavailable as exc:
+        # 不擋量測,但「沒檢查」不能看起來像「檢查過、沒問題」—— 每種原因講一次
+        _warn_once("labCORE 連不上,這段期間沒檢查麥克風供電 / USB 音訊:%s" % exc)
         return []
     issues = []
     try:

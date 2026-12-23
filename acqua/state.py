@@ -3,6 +3,8 @@
 COM 工作執行緒「寫」,Flask 的請求執行緒「讀」。
 這是兩邊唯一的資料交會點 —— Flask 執行緒絕對不可以直接碰 COM 物件。
 """
+import logging
+from typing import Any, Deque, Dict, List
 import threading
 import time
 from collections import deque
@@ -12,7 +14,7 @@ class SharedState:
     def __init__(self, max_events: int = 2000):
         self._lock = threading.RLock()
         self._seq = 0
-        self._events = deque(maxlen=max_events)
+        self._events: Deque[dict] = deque(maxlen=max_events)
 
         # 連線
         self.backend_kind = "unknown"
@@ -20,26 +22,26 @@ class SharedState:
         self.connected = False
         self.server = None
         self.database = None
-        self.databases = []            # [{name, is_acqua, online, smds, mmds, results}]
+        self.databases: List[dict] = []            # [{name, is_acqua, online, smds, mmds, results}]
 
         # 階層
-        self.project_groups = []       # [{"name": str, "projects": [str]}]
+        self.project_groups: List[dict] = []       # [{"name": str, "projects": [str]}]
         self.open_group = None
         self.open_project = None
         self.measurement_object = None
 
         # 測項
-        self.smds = []                 # [{"row_id": int, "title": str}]
+        self.smds: List[dict] = []                 # [{"row_id": int, "title": str}]
 
         # ⭐ 混合模式:ACQUA 變數(條件執行的依據)
-        self.variables = []            # [{"name","value","type","state","state_text"}]
+        self.variables: List[dict] = []            # [{"name","value","type","state","state_text"}]
         self.prediction = None         # 變數驅動的事前預測結果
 
         # 數值結果(走 SQL 讀回來的,含極限值)
-        self.values = []               # [{smd, dut, status, values:[...]}]
+        self.values: List[dict] = []               # [{smd, dut, status, values:[...]}]
 
         #: 執行紀錄(持久化)—— 由 app.py 在啟動時注入
-        self.runlog = None
+        self.runlog: Any = None                # acqua.runlog.RunLog;服務啟動時接上
 
         # 執行狀態
         self.running = False
@@ -47,7 +49,7 @@ class SharedState:
         self.current = None            # {"title": str, "index": int, "total": int}
         self.progress = None           # {"text": str, "value": int, "total": int}
         # 硬體連接設定 —— 跑之前要知道現在用的是哪一組
-        self.hardware_settings = []    # [{"name","active","saved"}]
+        self.hardware_settings: List[dict] = []    # [{"name","active","saved"}]
         self.hardware_active = None
         #: labCORE 麥克風供電的快取。由工作執行緒閒置時更新 ——
         #: 路由只讀這份,不排進佇列,量測進行中也要能讀。
@@ -55,7 +57,7 @@ class SharedState:
         #: 這一批裡「指定了擺位但沒套用成功」的測項。
         #: 無人值守時沒人看得到執行中的警告,所以要讓它活到跑完的摘要
         #: (見 acqua_scripts/SETUP_AUTOMATION_PLAN.md 防線 ⑤)。
-        self.setup_not_applied = []
+        self.setup_not_applied: List[dict] = []
         #: 換擺位失敗、序列停在某一筆前面等人按 Retry / Skip 時的內容。
         #: {"setup_id","setup_name","row_id","title","reason","since"};沒在等是 None
         self.setup_hold = None
@@ -66,10 +68,10 @@ class SharedState:
         self.blocking_window = None    # {"hwnd","cls","title","buttons","message"}
         self.paused = False            # 逐項模式:停在兩筆之間
         # 從條件式反推的精靈選項(取代 ACQUA 那個 Tcl/Tk 視窗)
-        self.wizard_groups = []
+        self.wizard_groups: List[dict] = []
         # 哪個精靈管哪些變數(從 config 來,對應是推的)
-        self.wizard_scopes = {}
-        self.results = []              # [{"title","row_id","status","passed","retries","ts"}]
+        self.wizard_scopes: Dict[str, list] = {}
+        self.results: List[dict] = []              # [{"title","row_id","status","passed","retries","ts"}]
         # 目前上下文 (server|database|idProject)。前端拿它當快取 key ——
         # 值一變就把勾選、結果對照、精靈選項全部丟掉。見 acqua/context.py
         self.ctx = None
@@ -131,6 +133,8 @@ class SharedState:
                                       if r.get("setup_warn")),
                     # 量測當下硬體條件不對(供電 / USB)—— 一樣會 PASS,一樣要看得到
                     "hw_warn": sum(1 for r in self.results if r.get("hw_warn")),
+                    # 量測中 ACQUA 跳出要人處理的視窗、沒人回答被收掉 —— 這一筆有問題
+                    "window_warn": sum(1 for r in self.results if r.get("window_warn")),
                 },
                 "seq": self._seq,
             }
@@ -143,7 +147,7 @@ class SharedState:
         self.emit("state")
 
     def add_result(self, title, row_id, status, passed, retries=0,
-                   code=None, path="", hw_warn="", source="event"):
+                   code=None, path="", hw_warn="", window_warn="", source="event"):
         """記一筆結果。
 
         `code` 是數值狀態碼:ACQUA 的 0-8,或我們自己標的負數
@@ -156,6 +160,8 @@ class SharedState:
         是為了讓它跟著 CSV、跟著 runs/current.json 一起活下來。
 
         `hw_warn` 同理:量測進行中取樣到的硬體條件問題(見 labcore.condition_issues)。
+        `window_warn` 同理:量測中 ACQUA 跳出要人處理、沒人回答被收掉的視窗
+        (見 winwatch「問人沒人回答」)。判定照 ACQUA 的記,但這一筆有問題。
         `source` 是判定從哪來:"event" = ACQUA 的結果事件,"sql" = 沒收到事件、
         從資料庫查到 ACQUA 確實存了一筆,"ours" = 我們自己標的負數碼。
         """
@@ -168,6 +174,7 @@ class SharedState:
                 "path": path or "",
                 "setup_warn": warn,
                 "hw_warn": hw_warn or "",
+                "window_warn": window_warn or "",
                 "source": source,
                 "passed": bool(passed), "retries": retries, "ts": time.time(),
             }
@@ -179,3 +186,37 @@ class SharedState:
         with self._lock:
             self.results = []
         self.emit("state")
+
+
+# ── 日誌:全專案同一條路 ─────────────────────────────
+#
+# 給使用者看的訊息一律走 state.log(網頁的日誌 / 執行視窗、SSE)。
+# 不拿 state 的模組(jsonfile、testplans…)用標準的 logging.getLogger(__name__),
+# 這個 handler 把 acqua.* 的 WARNING 以上轉進 state.log —— 不會再有
+# 「出錯了但只有主控台看得到、或根本沒人看到」的情況。
+class StateLogHandler(logging.Handler):
+    """logging → SharedState.log。"""
+
+    def __init__(self, state: "SharedState"):
+        super().__init__(level=logging.WARNING)
+        self.state = state
+
+    def emit(self, record):
+        try:
+            level = "error" if record.levelno >= logging.ERROR else "warn"
+            self.state.log(record.getMessage(), level)
+        except Exception:                                   # noqa: BLE001
+            self.handleError(record)                        # logging 的標準處理:印到 stderr
+
+
+def attach_logging(state: "SharedState") -> StateLogHandler:
+    """把 acqua.* 的 logging 接到這個 state。重複呼叫只會有一個 handler。"""
+    logger = logging.getLogger("acqua")
+    for h in list(logger.handlers):
+        if isinstance(h, StateLogHandler):
+            logger.removeHandler(h)
+    handler = StateLogHandler(state)
+    logger.addHandler(handler)
+    if logger.level == logging.NOTSET or logger.level > logging.WARNING:
+        logger.setLevel(logging.WARNING)
+    return handler

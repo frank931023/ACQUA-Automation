@@ -134,6 +134,7 @@ wizard 設的 `DUT_*` 變數只用到 Relation 0/1/6/7,那幾個是有把握的�
 實務上影響很小:這些變數(`Lvl_CodedUS_MAX`、`RCV_SFI_VIOL`)都是**量測過程
 產生的**,開跑前根本還不存在,所以事前預測時一律走「變數未設定」那條路。
 """
+from typing import Optional
 import re
 
 # Relation 代碼
@@ -181,7 +182,7 @@ def _truthy(v):
     return s not in ("", "0", "false", "no", "off")
 
 
-def parse(xml: str) -> dict:
+def parse(xml: str) -> Optional[dict]:
     """把 ConditionalExecution XML 拆成好處理的結構。無條件式回傳 None。"""
     if not xml or "<Condition>" not in xml:
         return None
@@ -304,7 +305,7 @@ def run_check(tree_rows: list, row_ids, variables: dict, settable=()) -> dict:
     mmds = [r for r in rows if r["ItemType"] == "IType_MMD"]
     settable = set(settable or ())
     variables = variables or {}
-    out = {"excluded": [], "missing_settable": {}, "missing_measured": {}}
+    out: dict = {"excluded": [], "missing_settable": {}, "missing_measured": {}}
     for rid in row_ids or []:
         node = by_id.get(int(rid))
         if node is None:

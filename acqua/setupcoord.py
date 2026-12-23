@@ -45,7 +45,7 @@ def switches_for_run(items, resolved) -> tuple:
     掛著切換點的那一筆對不上時(別的資料庫沒有這一筆),切換點**往下移到
     下一筆對得上的** —— 丟掉的話,後面整段會在錯的位置量。
     """
-    by_src = {}
+    by_src: dict = {}
     for r in resolved or []:
         if r.get("src") is not None:
             by_src.setdefault(int(r["src"]), int(r["row_id"]))

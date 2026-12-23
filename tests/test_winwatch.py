@@ -182,3 +182,84 @@ def test_several_waiting_windows_are_all_reported_oldest_first(monkeypatch):
     wins.pop(0)                                 # 錯誤對話框被別人關掉
     ww._scan()
     assert [x["hwnd"] for x in changes[-1]] == [21]
+
+
+# ── 問人沒人回答:收掉、回報、整批繼續(無人值守)───────────────
+def _unanswered(monkeypatch, buttons, click_ok=True, grace=0.0):
+    """一個 #32770(規則是 ask)的視窗。since 往前調,模擬已經等過寬限。"""
+    win = {"hwnd": 40, "pid": 1, "cls": "#32770", "title": "警告"}
+    monkeypatch.setattr(w, "list_windows", lambda _p=None: [dict(win)])
+    monkeypatch.setattr(w, "dialog_buttons", lambda _h: list(buttons))
+    monkeypatch.setattr(w, "dialog_message", lambda _h: "Delay < 0,\ncan't compensate delay.")
+    pressed, closed, gave = [], [], []
+    monkeypatch.setattr(w, "click_button",
+                        lambda _h, t: pressed.append(t) or click_ok)
+    ww = w.WindowWatcher(restrict_to_acqua=False, ask_grace=grace,
+                         on_give_up=gave.append)
+    monkeypatch.setattr(ww, "_close", lambda info, why="": closed.append(info) or True)
+    return ww, pressed, closed, gave
+
+
+@pytest.mark.parametrize("buttons, want", [
+    (["&确定"], "确定"),                         # 只有一顆:「知道了」
+    (["Ignore", "Cancel"], "Cancel"),           # 有取消就取消,不默許有問題的設定
+    (["Range", "確定", "取消", "套用(A)"], "取消"),  # Diagram 這種設定框:不改任何東西
+])
+def test_unanswered_window_is_dismissed_with_the_least_committal_button(
+        monkeypatch, buttons, want):
+    ww, pressed, closed, gave = _unanswered(monkeypatch, buttons)
+    ww._scan()                                  # 先問人(asked),寬限 0 秒 → 同一圈就收掉
+    assert len(ww.asked) == 1
+    assert pressed == [want] and not closed
+    assert not ww.pending and len(ww.gave_up) == 1
+    assert gave[0]["pressed"] == want and "Delay < 0" in gave[0]["message"]
+
+
+def test_unanswered_window_without_a_usable_button_is_closed(monkeypatch):
+    ww, pressed, closed, gave = _unanswered(monkeypatch, ["Range", "Flip"])
+    ww._scan()
+    ww._scan()
+    assert pressed == [] and len(closed) == 1 and gave[0]["pressed"] == ""
+
+
+def test_button_that_cannot_be_pressed_falls_back_to_close(monkeypatch):
+    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK"], click_ok=False)
+    ww._scan()
+    ww._scan()
+    assert pressed == ["OK"] and len(closed) == 1 and gave[0]["pressed"] == ""
+
+
+def test_window_is_not_dismissed_inside_the_grace_period(monkeypatch):
+    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK"], grace=3600)
+    ww._scan()
+    ww._scan()
+    assert 40 in ww.pending and not pressed and not gave
+
+
+def test_without_a_grace_period_it_waits_for_a_human_forever(monkeypatch):
+    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK"], grace=None)
+    ww.ask_grace = None
+    ww._scan()
+    ww.pending[40]["since"] -= 10 ** 6
+    ww._scan()
+    assert 40 in ww.pending and not pressed and not gave
+
+
+def test_dry_run_dismisses_nothing_but_still_reports(monkeypatch):
+    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK"])
+    ww.dry_run = True
+    ww._scan()
+    ww._scan()
+    assert not pressed and not closed and gave[0]["pressed"] == "OK"
+
+
+def test_a_broken_give_up_callback_does_not_stop_the_watcher(monkeypatch):
+    ww, pressed, _closed, _gave = _unanswered(monkeypatch, ["OK"])
+
+    def boom(_info):
+        raise RuntimeError("callback broke")
+
+    ww.on_give_up = boom
+    ww._scan()
+    ww._scan()                                  # 不丟例外
+    assert pressed == ["OK"] and not ww.pending

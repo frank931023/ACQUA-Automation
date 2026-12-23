@@ -1,0 +1,48 @@
+# 品質工具的設定(只給開發用;服務本身不讀這個檔)。
+# 一個指令跑完全部:  .venv\Scripts\python.exe tools\quality.py
+# 說明見 TESTING.md。
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:cacheprovider"
+
+[tool.coverage.run]
+branch = true
+source = ["acqua", "app"]
+# 這兩個只能對真機跑(COM / Win32 / SQL Server),不在自動測試的量測範圍 ——
+# 見 TESTING.md「覆蓋率怎麼看」。報告裡會分開列「全部」與「不含硬體轉接層」。
+omit = []
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = false
+# 只排除「本來就不會執行」的行:抽象方法的宣告本體(子類一定會覆寫,執行到就是 bug)。
+# 不用 pragma 蓋掉任何真的會跑的程式 —— 那等於假造覆蓋率。
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "^\\s*\\.\\.\\.\\s*$",
+    "raise NotImplementedError",
+]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 100
+extend-exclude = ["acqua_scripts", "reports", "runs", "plans", "logs"]
+
+[tool.ruff.lint]
+# E/W pycodestyle、F pyflakes、B bugbear、PLE/PLW pylint 的錯誤與警告。
+# 刻意不開純風格的規則(引號、% 格式、import 排序)—— 改了不會讓程式更正確,
+# 只會讓 diff 變大。
+select = ["E", "W", "F", "B", "PLE", "PLW"]
+ignore = [
+    "E501",     # 中文註解很多,寬度以 100 為目標但不強制(CJK 字寬算法不同)
+    "B027",     # 抽象類別裡刻意留空的「可選鉤子」(backend_base 的 _item_started / _end_batch)
+    "PLW0603",  # app.py 的服務單例(worker / bridge / config)由 start_services 設定
+]
+
+[tool.mypy]
+python_version = "3.9"
+ignore_missing_imports = true      # pywin32 / pythoncom 沒有型別資訊
+warn_unused_ignores = true
+files = ["acqua", "app.py"]

@@ -14,12 +14,15 @@ GET /api/motion/jobs/<id> 的結果(那條路已經跑通、有逾時)。回報�
 """
 from __future__ import annotations
 
+from typing import Deque
 import collections
 import io
 import json
 import os
 import threading
 from datetime import datetime
+
+from .errors import InvalidInput
 
 STATES = ("queued", "running", "done", "error", "aborted")
 _FIELDS = ("request_id", "job_id", "setup_id", "state", "error")
@@ -40,12 +43,12 @@ def _cell(v) -> str:
 def parse(body) -> dict:
     """驗證回報內容。不合格丟 ValueError(訊息回給 MCC)。"""
     if not isinstance(body, dict):
-        raise ValueError("body must be a JSON object")
+        raise InvalidInput("body must be a JSON object")
     state = str(body.get("state") or "").strip().lower()
     if state not in STATES:
-        raise ValueError("state must be one of " + " / ".join(STATES))
+        raise InvalidInput("state must be one of " + " / ".join(STATES))
     if not str(body.get("setup_id") or "").strip():
-        raise ValueError("setup_id is required")
+        raise InvalidInput("setup_id is required")
     out = {}
     for k in _FIELDS:
         v = body.get(k)
@@ -59,7 +62,7 @@ def parse(body) -> dict:
 class MccReports:
     def __init__(self, base_dir: str):
         self.path = os.path.join(base_dir, "logs", "mcc_reports.md")
-        self._recent = collections.deque(maxlen=50)
+        self._recent: Deque[dict] = collections.deque(maxlen=50)
         self._lock = threading.Lock()
 
     def record(self, body, source: str = "") -> dict:
