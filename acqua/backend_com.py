@@ -574,9 +574,8 @@ class ComBackend(AcquaBackend):
         except Exception as exc:                            # noqa: BLE001
             scripts = {}
             self.state.log(f"[腳本] 讀不到腳本原始碼({exc})—— 改用 config 的清單判斷", "warn")
-        lib = {}
+        lib, files = {}, {}
         try:
-            files = {}
             for z in cat.project_libraries(project_title=self.state.open_project,
                                            project_id=self._project_id()):
                 files.update(scriptwiz.library_files(z.get("blob")))
@@ -589,6 +588,7 @@ class ComBackend(AcquaBackend):
             own_hw = {}
             self.state.log(f"[硬體設定] 讀不到資料夾自己的設定({exc})", "warn")
         self._pdata = {"key": key, "rows": rows, "scripts": scripts,
+                       "library": {"files": files, "gui": lib},
                        "reasons": {rid: scriptwiz.gui_check(x["source"], lib)
                                    for rid, x in scripts.items()},
                        "groups": None, "mmd_hardware": own_hw}
@@ -609,7 +609,8 @@ class ComBackend(AcquaBackend):
         d = self._project_data()
         if d["groups"] is None:
             d["groups"], d["scopes"] = build_wizard(
-                d["rows"], d["scripts"], self.config.get("wizard_scopes") or {})
+                d["rows"], d["scripts"], self.config.get("wizard_scopes") or {},
+                d.get("library"))
         groups = d["groups"]
         self.state.set(wizard_groups=groups, wizard_scopes=d["scopes"])
         exact = [g for g in groups if g.get("exact")]

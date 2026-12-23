@@ -32,10 +32,12 @@ HEAD 的精靈幾乎都是同一個函式 `HSL.run_universal_questionnaire_gui(*
 出處:HSL 4.2.1 `HelperTools/UniversalQuestionnaire.py` 的 gray_out、
 _find_not_to_save_vars、_save_choice_dict。
 
-做不到的
-────────
-自己畫視窗的腳本(BGN Wizard 的 `run_bgn_wizard_gui`、wav 匯出的 WavExportGUI)
-沒有可以照抄的表單 —— 只認得出「會開視窗」,問什麼還是只能從條件式反推。
+自己畫視窗的腳本
+────────────────
+BGN Wizard 的 `run_bgn_wizard_gui`、wav 匯出的 WavExportGUI 沒有可以照抄的表單,
+但**按 OK 後寫哪些變數**讀得到(stored_variables,連同它呼叫的 HSL)。
+讀不到的是選項(BGNControl 可以是 Manual / CmdFile / Automatic 這種)——
+條件式有提到的用條件式的,其餘是文字欄。
 """
 from __future__ import annotations
 
@@ -693,3 +695,171 @@ def resolve(frames, answers):
         elif v != values[k]:
             changed.append((k, v, values[k], "option greyed out"))
     return {"values": values, "deleted": deleted, "grayed": grayed, "changed": changed}
+
+
+# ── 自己畫視窗的腳本:它存了哪些變數 ──────────────────────────────
+#
+# 讀不到表單(不是 questionnaire)的腳本 —— BGN Wizard 的 run_bgn_wizard_gui、
+# wav 匯出的 WavExportGUI —— 題目畫在它自己的視窗裡,但**按 OK 之後做的事**
+# 一樣是把值存成 DUT 變數。存哪些變數看得到:
+#
+#     寫:save_var(NAME, 值, ...)、Variables.GetItemOrAdd(NAME)
+#     讀:get_var_value(NAME, var_type=...)、Variables.GetItem / Exists(NAME)
+#
+# **只回寫入的變數** —— 讀的可能是別支腳本或量測產生的(Lvl_CodedUS 這種),
+# 讀只拿來判斷型別(get_var_value 的 var_type=bool / int / float)。
+#
+# NAME 怎麼解:字面字串、模組常數、`self.x`(類別裡 `self.x = '字串'`)、
+# `類別.X`(類別層級 `X = '字串'`)。解不出來(迴圈變數)而且在某個類別裡的,
+# 就拿那個類別層級的識別字形字串常數 —— BGNSettings 就是這樣:
+# `for var_name in self.valid_keys(): Variables.GetItem(var_name)`,
+# 而 valid_keys 回的就是 Control / Connection / Software … 那幾個常數。
+#
+# 會跟著呼叫走進函式庫(HSL):腳本呼叫 run_bgn_wizard_gui → 它用 BGNSettings。
+# 值的型別:save_var 的值是 tkinter 的 BooleanVar / IntVar / DoubleVar 的 .get()、
+# True / False,或讀的時候 var_type=bool / int / float,就分別當勾選 / 數字,其餘當文字。選項(Automatic / USB …)讀不出來,
+# 條件式有提到的話由 wizard.build_wizard 補上。
+
+_VAR_WRITES = {"save_var", "GetItemOrAdd"}
+_VAR_FUNCS = {"save_var", "get_var_value"}
+_VAR_METHODS = {"GetItemOrAdd", "GetItem", "Exists"}
+_TK_KIND = {"BooleanVar": "bool", "IntVar": "number", "DoubleVar": "number"}
+_TYPE_KIND = {"bool": "bool", "int": "number", "float": "number"}
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_MAX_UNITS = 400
+
+
+def _ctor_name(node):
+    return _call_name(node) if isinstance(node, ast.Call) else ""
+
+
+def _class_info(cls):
+    """類別層級的字串常數、`self.x = '字串'`、`self.x = 某類別()`。"""
+    consts, attrs, ctors = {}, {}, {}
+    for st in cls.body:
+        if isinstance(st, ast.Assign) and isinstance(st.value, ast.Constant) \
+                and isinstance(st.value.value, str):
+            for t in st.targets:
+                if isinstance(t, ast.Name):
+                    consts[t.id] = st.value.value
+    for n in ast.walk(cls):
+        if not isinstance(n, ast.Assign):
+            continue
+        for t in n.targets:
+            if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) \
+                    and t.value.id == "self":
+                if isinstance(n.value, ast.Constant) and isinstance(n.value.value, str):
+                    attrs[t.attr] = n.value.value
+                elif _ctor_name(n.value):
+                    ctors[t.attr] = _ctor_name(n.value)
+    return {"consts": consts, "attrs": attrs, "ctors": ctors}
+
+
+def _is_var_call(n) -> bool:
+    """save_var(...) / get_var_value(...) / Variables.GetItemOrAdd(...) 這類、而且有引數。"""
+    if not isinstance(n, ast.Call) or not n.args:
+        return False
+    if isinstance(n.func, ast.Name):
+        return n.func.id in _VAR_FUNCS
+    return (isinstance(n.func, ast.Attribute) and n.func.attr in _VAR_METHODS
+            and isinstance(n.func.value, ast.Name) and n.func.value.id == "Variables")
+
+
+def stored_variables(source: str, files=None) -> list:
+    """這支腳本(連同它呼叫到的函式庫)**寫入**哪些 DUT 變數 → [{name, kind}]。
+
+    kind:"bool" / "number" / "text"。照第一次看到的順序。解析失敗回 []。
+    """
+    try:
+        script = ast.parse(source or "")
+    except SyntaxError:
+        return []
+    trees = []
+    for src in (files or {}).values():
+        try:
+            trees.append(ast.parse(src))
+        except SyntaxError:
+            continue
+    funcs: dict = {}
+    classes: dict = {}
+    consts_of: dict = {}
+    for t in [script] + trees:
+        consts_of[id(t)] = _constants_of(t)
+        for top in t.body:
+            if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                funcs.setdefault(top.name, []).append((top, t))
+            elif isinstance(top, ast.ClassDef):
+                classes.setdefault(top.name, []).append((top, t))
+    info = {}
+
+    def cinfo(cls):
+        if id(cls) not in info:
+            info[id(cls)] = _class_info(cls)
+        return info[id(cls)]
+
+    def resolve(arg, cls, mod):
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            return [arg.value]
+        if isinstance(arg, ast.Name):
+            v = consts_of[id(mod)].get(arg.id)
+            return [v] if isinstance(v, str) else None
+        if isinstance(arg, ast.Attribute) and isinstance(arg.value, ast.Name):
+            if arg.value.id == "self" and cls is not None:
+                v = cinfo(cls)["attrs"].get(arg.attr) or cinfo(cls)["consts"].get(arg.attr)
+                return [v] if v else None
+            for c, _m in classes.get(arg.value.id, []):
+                v = cinfo(c)["consts"].get(arg.attr)
+                if v:
+                    return [v]
+        return None
+
+    def kind_of(value, cls):
+        # self.x.get(),self.x = BooleanVar()
+        if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) \
+                and value.func.attr == "get" and isinstance(value.func.value, ast.Attribute) \
+                and isinstance(value.func.value.value, ast.Name) \
+                and value.func.value.value.id == "self" and cls is not None:
+            return _TK_KIND.get(cinfo(cls)["ctors"].get(value.func.value.attr, ""), "text")
+        if isinstance(value, ast.Constant) and isinstance(value.value, bool):
+            return "bool"
+        return "text"
+
+    found: dict = {}
+    written: list = []
+    queue = [(n, script, n if isinstance(n, ast.ClassDef) else None) for n in script.body]
+    seen: set = set()
+    while queue and len(seen) < _MAX_UNITS:
+        unit, mod, cls = queue.pop(0)
+        if id(unit) in seen:
+            continue
+        seen.add(id(unit))
+        for n in ast.walk(unit):
+            # 跟著呼叫 / 引用走進函式庫的函式與類別
+            ref = None
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
+                ref = n.func.id
+            elif isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
+                ref = n.value.id
+            if ref:
+                queue += [(f, m, None) for f, m in funcs.get(ref, [])]
+                queue += [(c, m, c) for c, m in classes.get(ref, [])]
+            if not (isinstance(n, ast.Call) and _is_var_call(n)):
+                continue
+            name = _call_name(n)
+            names = resolve(n.args[0], cls, mod)
+            if names is None:
+                # 解不出來:在類別裡就拿那個類別層級、長得像變數名的字串常數
+                names = ([v for v in cinfo(cls)["consts"].values() if _IDENT.match(v)]
+                         if cls is not None else [])
+            kind = "text"
+            if name == "save_var" and len(n.args) > 1:
+                kind = kind_of(n.args[1], cls)
+            for k in n.keywords:
+                if k.arg == "var_type" and isinstance(k.value, ast.Name):
+                    kind = _TYPE_KIND.get(k.value.id, kind)
+            for v in (x for x in names if _IDENT.match(x)):
+                if v not in found or (found[v] == "text" and kind != "text"):
+                    found[v] = kind
+                if name in _VAR_WRITES and v not in written:
+                    written.append(v)
+    return [{"name": v, "kind": found[v]} for v in written]

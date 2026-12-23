@@ -175,7 +175,7 @@ def test_blocking_window_answer_goes_to_the_backend(appmod, client, monkeypatch)
 # ── SQL 路由(SqlCatalog 換成假的)──────────────────────────────
 
 class FakeCatalog:
-    reachable, error = True, None
+    reachable, error, libs_fail = True, None, False
     calls: list = []
 
     def __init__(self, state):
@@ -201,11 +201,17 @@ class FakeCatalog:
     def smd_scripts(self, project_title=None, project_id=None):
         return []
 
+    def project_libraries(self, project_title=None, project_id=None):
+        if FakeCatalog.libs_fail:
+            raise RuntimeError("HSL unreadable")
+        return []
+
 
 @pytest.fixture
 def fake_sql(monkeypatch):
     import acqua.sqlcat
     FakeCatalog.reachable, FakeCatalog.error, FakeCatalog.calls = True, None, []
+    FakeCatalog.libs_fail = False
     monkeypatch.setattr(acqua.sqlcat, "SqlCatalog", FakeCatalog)
     return FakeCatalog
 
@@ -253,6 +259,9 @@ def test_plan_dut_report_reads_the_tree_over_sql_on_the_real_backend(appmod, cli
     try:
         code, b = call(client, "GET", url)
         assert code == 200 and b["ok"] and b["groups"] == [] and "plans" in b
+        fake_sql.libs_fail = True                              # 讀不到 HSL:表單照常
+        assert call(client, "GET", url)[0] == 200
+        fake_sql.libs_fail = False
         fake_sql.error = "bad tree"
         assert call(client, "GET", url) == (400, {"ok": False, "error": "bad tree"})
         fake_sql.reachable = False

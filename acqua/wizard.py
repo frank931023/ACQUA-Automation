@@ -8,8 +8,13 @@
    題目、選項、預設、灰掉規則都照抄得到。按 OK 會寫什麼也照抄 HSL。
    見 acqua/scriptwiz.py。
 
-② **從條件式反推**(scan_variables)—— 只用在讀不到表單的變數上
-   (BGN Wizard 自己畫視窗)。每個變數的可能值寫在
+② **自己畫視窗的腳本寫了哪些變數**(2026-12-23 起,scriptwiz.stored_variables)
+   —— BGN Wizard、wav 匯出這種:題目讀不到,但按 OK 後存哪些變數看得到
+   (連同它呼叫的 HSL)。只收「一定會開窗」的腳本、只收它**寫入**的變數。
+   選項讀不出來:條件式有提到的用條件式的選項,其餘是文字 / 勾選 / 數字欄。
+
+③ **從條件式反推**(scan_variables)—— 只用在上面都讀不到的變數上。
+   每個變數的可能值寫在
    `TreeItems.ConditionalExecution` 裡:
 
     <Condition>
@@ -119,22 +124,28 @@ def _items_of(frame):
              "default": o["default"]} for o in frame["options"]]
 
 
-def build_wizard(tree_rows, scripts=None, scopes_cfg=None):
+def build_wizard(tree_rows, scripts=None, scopes_cfg=None, library=None):
     """這個專案的「DUT 屬性」表單。回 (groups, scopes)。
 
     tree_rows   整棵樹(要有 idTreeItem / Title / LeftNode / ConditionalExecution)
     scripts     scriptwiz.pick_sources 的結果 {row_id: {"file", "source"}}
     scopes_cfg  config 的 wizard_scopes {精靈標題: [變數前綴]} —— **只給讀不到
-                表單的精靈用**(BGN Wizard 是自己畫的視窗)
+                表單、也讀不出寫了哪些變數的精靈用**(備援)
+    library     {"files": 函式庫原始碼 {路徑: 原始碼}, "gui": library_gui_names 的結果}
+                —— 自己畫視窗的腳本呼叫 HSL 才看得出它存了什麼;沒給就只看腳本本身
 
     groups 照樹狀順序:
       {"title": 題目, "wizard": 精靈的測項標題, "exact": True,
        "frame": scriptwiz 的那一題, "items": [...], "constants": {...}(只在第一題)}
+      {"title": 測項標題, "wizard": ..., "exact": False, "from_script": True, "items": [...]}
+          ← 自己畫視窗的腳本寫入的變數(scriptwiz.stored_variables)
       {"title": 精靈標題 / 其他, "wizard": ..., "exact": False, "items": [...]}
           ← 腳本讀不到時,從條件式反推(scan_variables)的變數
     scopes = {精靈的測項標題: [它管的變數名]}(按測項列上的「⋯」時只顯示這些)
     """
-    from .scriptwiz import parse_wizard, frame_vars
+    from .scriptwiz import WAITS, frame_vars, gui_check, parse_wizard, stored_variables
+    lib_files = (library or {}).get("files") or {}
+    lib_gui = (library or {}).get("gui") or {}
     rows = sorted(tree_rows or [], key=lambda r: r.get("LeftNode") or 0)
     groups, scopes, covered, seen = [], {}, set(), set()
     for r in rows:
@@ -160,7 +171,25 @@ def build_wizard(tree_rows, scripts=None, scopes_cfg=None):
             scopes.setdefault(title, []).extend(frame_vars(f))
         covered.update(w["constants"])
 
-    rest = [x for x in scan_variables(rows) if x["name"] not in covered]
+    scanned = scan_variables(rows)
+    by_cond = {x["name"]: x for x in scanned}
+    for r in rows:
+        src = (scripts or {}).get(int(r["idTreeItem"]))
+        title = (r.get("Title") or "").strip()
+        # 讀得到表單的已經在上面;不一定開窗的(只有出錯才跳訊息)不是給人填的表單
+        own = (src and title not in scopes and not parse_wizard(src["source"])
+               and gui_check(src["source"], lib_gui)[0] == WAITS)
+        names = [x for x in stored_variables(src["source"], lib_files)
+                 if x["name"] not in covered] if own else []
+        if names:
+            items = [dict(by_cond[x["name"]]) if x["name"] in by_cond
+                     else {"name": x["name"], "kind": x["kind"]} for x in names]
+            groups.append({"title": title, "wizard": title, "exact": False,
+                           "from_script": True, "items": items})
+            scopes[title] = [x["name"] for x in items]
+            covered.update(scopes[title])
+
+    rest = [x for x in scanned if x["name"] not in covered]
     for title, prefixes in (scopes_cfg or {}).items():
         if title.startswith("_") or title in scopes or not isinstance(prefixes, list):
             continue
@@ -312,7 +341,7 @@ def dut_mismatches(writes, readback, deletes=()):
     return bad
 
 
-def plan_dut_report(tree_rows, items, variables, scripts=None, scopes_cfg=None):
+def plan_dut_report(tree_rows, items, variables, scripts=None, scopes_cfg=None, library=None):
     """計畫編輯器要的東西:表單 + 照這組 DUT 屬性開跑時哪幾筆不會跑、為什麼。
 
     回 {"groups", "scopes",
@@ -330,7 +359,7 @@ def plan_dut_report(tree_rows, items, variables, scripts=None, scopes_cfg=None):
         r["ConditionalExecution"] = (str(r["ConditionalExecution"])
                                      if r.get("ConditionalExecution") else "")
         rows.append(r)
-    groups, scopes = build_wizard(rows, scripts, scopes_cfg)
+    groups, scopes = build_wizard(rows, scripts, scopes_cfg, library)
     out = {"groups": groups, "scopes": scopes, "not_for_dut": [], "defaults": [],
            "numbers": {int(r["idTreeItem"]): int(r["Number"]) for r in rows
                        if r.get("Number") is not None}}

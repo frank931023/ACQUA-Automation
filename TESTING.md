@@ -1,5 +1,7 @@
 # 測試
 
+> 每個功能在 ACQUA 內部碰到什麼、自動測試與實機各驗了什麼:見 [FEATURE_TESTS.md](FEATURE_TESTS.md)。
+
 ## 1. 一個指令
 
 ```powershell
@@ -20,7 +22,7 @@
 
 | 層 | 檔案 | 驗什麼 | 相依 |
 |---|---|---|---|
-| 單元 | `test_condeval`、`test_hwplan`、`test_mccsettings`、`test_scriptwiz*`、`test_dutprops`、`test_classify`、`test_winwatch`(規則)、`test_infra`、`test_edges` | 規則本身:條件式、命名規則、硬體設定繼承、腳本會不會開視窗、JSON 檔、錯誤分類、設定載入 | 無 |
+| 單元 | `test_condeval`、`test_hwplan`、`test_mccsettings`、`test_scriptwiz*`、`test_stored_vars`、`test_dutprops`、`test_classify`、`test_winwatch`(規則)、`test_infra`、`test_edges` | 規則本身:條件式、命名規則、硬體設定繼承、腳本會不會開視窗、JSON 檔、錯誤分類、設定載入 | 無 |
 | 失敗路徑 | `test_failure_paths` | 每一條「出錯時怎麼辦」:上下文作廢、DUT 屬性讀回對不上、硬體設定切不回、擺位鉤子炸掉、幫浦 / 供電快取出錯、MCC 逾時 / 斷線 / 錯誤 body、鎖檔、壞檔 | 無 |
 | 流程(COM 換假物件) | `test_com_loop` | ComBackend 的逐項執行:busy 重送、沒事件就問資料庫、卡住就停、單筆出錯不拖垮整批、收尾一定執行 | 無(**不代表 ACQUA 會照這樣回應**) |
 | 整合(真的 HTTP) | `test_crane` | HttpCrane ⇄ 假 MCC(`tools/fake_mcc.py`):送出、輪詢、拒絕、逾時、token、回報 | 本機 port |

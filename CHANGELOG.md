@@ -2,6 +2,19 @@
 
 最新的在上面。只記行為、架構、相容性會影響到人的改動。
 
+## 2026-12-23(晚上)— 自己畫視窗的精靈:讀出它寫了哪些變數
+
+- DUT 屬性表單多一種來源:**自己畫視窗的腳本按 OK 後寫哪些變數**(`scriptwiz.stored_variables`,
+  連同它呼叫的 HSL)。BGN Wizard 從 1 欄(只有條件式提到的 `BGNSoftware`)變成 6 欄
+  (`BGNControl` / `BGNConnection` / `BGNSetup` / `BGNHostIP` / `BGNPort`),
+  wav 匯出(以前「opens a window」、點不開)變成 3 欄,可以在計畫裡事先填。
+- 只收一定會開窗的腳本、只收寫入的變數。選項讀不出來的是文字欄。
+- 計畫的 DUT 報告(`/api/plans/<id>/dut`)也讀 HSL;讀不到不影響表單其餘部分。
+- MS Teams SP2 實機(唯讀 SQL)確認:BGN Wizard 6 欄、wav 匯出 3 欄、Add volume setting 1 欄,
+  其他腳本沒有誤收(量測值、算出來的延遲都沒進表單)。**還沒做的**:把這些值寫進 ACQUA 後
+  真的跑一次 BGN 測項(現場沒有 HAE 背景噪音設備)。
+- 測試 472 → 485。
+
 ## 2026-12-23(傍晚)— 要人處理的視窗 = 這一筆有問題;按鈕要確認真的按到
 
 ### 行為

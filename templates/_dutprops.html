@@ -263,14 +263,16 @@ const DutProps = (() => {
         const its = (g.items || []).filter(it => !names || names.has(it.name));
         if (!its.length) continue;
         lastWiz = null;
-        html += `<div class="wzsrc">${e(g.title)} <small>— ${g.wizard
+        html += `<div class="wzsrc">${e(g.title)} <small>— ${g.from_script
+          ? 'draws its own window — the variables it saves, read from its script'
+          : g.wizard
           ? 'this wizard draws its own window, so its questions are inferred from the item conditions'
           : 'not asked by any readable wizard, inferred from the item conditions'}</small></div>`
           + `<div class="wzg">${its.map(item).join('')}</div>`;
       }
     }
     if (scope) {
-      const exact = groups.some(g => g.exact && g.wizard === scope);
+      const exact = groups.some(g => (g.exact || g.from_script) && g.wizard === scope);
       q('#dp-scope').style.display = '';
       q('#dp-scope-txt').innerHTML = `Only the questions of <b>${e(scope)}</b>`
         + (exact ? ' (read from its script).' : ' (inferred from the item conditions).');

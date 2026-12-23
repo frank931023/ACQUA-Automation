@@ -1219,7 +1219,7 @@ def api_plan_dut(plan_id):
         return jsonify(ok=True, groups=[], scopes={}, variables=variables,
                        not_for_dut=[], defaults=[], numbers={}, plans=plans.list(),
                        note="This plan has no source database (legacy format)")
-    from acqua.scriptwiz import pick_sources
+    from acqua.scriptwiz import library_files, library_gui_names, pick_sources
     from acqua.sqlcat import SqlCatalog
     from acqua.wizard import plan_dut_report
     cat = SqlCatalog(state)
@@ -1230,8 +1230,14 @@ def api_plan_dut(plan_id):
         rows = cat.tree(project_title=src.get("project"), project_id=pid)
         scripts = pick_sources(cat.smd_scripts(project_title=src.get("project"),
                                                project_id=pid))
+        files: dict = {}
+        # 讀不到函式庫只少了「自己畫視窗的腳本寫了什麼」,表單其餘照常(跟後端一致)
+        with best_effort("讀專案的函式庫(HSL)"):
+            for z in cat.project_libraries(project_title=src.get("project"), project_id=pid):
+                files.update(library_files(z.get("blob")))
         rep = plan_dut_report(rows, plan.get("items") or [], variables, scripts,
-                              config.get("wizard_scopes") or {})
+                              config.get("wizard_scopes") or {},
+                              {"files": files, "gui": library_gui_names(files)})
     except Exception as exc:                                # noqa: BLE001
         return jsonify(ok=False, error=str(exc)[:200]), 400
     return jsonify(ok=True, variables=variables, plans=plans.list(), **rep)

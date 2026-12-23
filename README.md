@@ -129,8 +129,20 @@ MS Teams SP2/SP3 實測讀到 4 支:DUT & Measurement Wizard(7 題,`DUT_speakerp
 **Both** —— 條件式裡從沒出現過,以前反推的表單選不到)、Hardware options、
 Conference3 54 dB 播放方式、Ultrasound 音量模式。
 
-自己畫視窗的(`BGN Wizard` 的 `run_bgn_wizard_gui`)讀不到題目,只能從條件式反推,
-編輯器上會標明「inferred」;`wizard_scopes` 設定的就是這一類。
+**自己畫視窗的**(BGN Wizard 的 `run_bgn_wizard_gui`、wav 匯出的 `WavExportGUI`)讀不到題目,
+但讀得到**按 OK 後寫哪些變數**(`scriptwiz.stored_variables`,連同它呼叫的 HSL):
+
+| 怎麼看出來 | 例 |
+|---|---|
+| `save_var(NAME, …)`、`Variables.GetItemOrAdd(NAME)` 是寫入;`get_var_value` / `GetItem` / `Exists` 只拿來判斷型別 | wav 匯出的 3 個 |
+| NAME 是字面、模組常數、`self.x = '…'`、`類別.X`;用迴圈變數存的(解不出來)拿那個類別的常數 | BGNSettings 的 6 個 |
+| 型別:tkinter `BooleanVar` / `IntVar` 的 `.get()`、`True/False`、`var_type=bool` → 勾選 / 數字,其餘文字 | `WAV_export` 是勾選 |
+
+只收「一定會開窗」的腳本(只有出錯才跳訊息的不算),只收它**寫入**的變數(讀的可能是量測值)。
+選項讀不出來:條件式有提到的用條件式的(`BGNSoftware` = 3PASS / HAE),其餘是文字欄 ——
+`BGNControl` 要填 `Manual` / `CmdFile` / `Automatic`,`BGNConnection` 要填 `USB` / `TCP`(HSL 的 BGNSettings 只收這些)。
+MS Teams SP2 實測:BGN Wizard 6 欄、wav 匯出 3 欄、「Add volume setting」1 欄。
+讀不到函式庫時退回條件式反推;`wizard_scopes` 是那時候的備援。
 
 **開跑時**(單次執行與序列的每一步都一樣):
 
@@ -399,6 +411,7 @@ tests/                 pytest(不用 ACQUA、不用 MCC、資料放暫存資料�
   test_winwatch.py     視窗規則(內建與 config.example.json 要一致)、Delphi 按鈕、按不到改問人、
                        按完確認消失(否則改送 WM_COMMAND)、沒人回答自動收掉
   test_dutprops.py     DUT 屬性寫什麼 / 不寫什麼、讀回比對、開跑前的條件檢查
+  test_stored_vars.py  自己畫視窗的腳本寫了哪些變數(照 HSL 4.2 的 BGN / wav 匯出寫法)、怎麼進表單
 acqua_scripts/
   SETUP_AUTOMATION_PLAN.md  擺位自動化的計畫書與進度(前半是舊的標籤版本,看最後的變更紀錄)
   其他 *.py            從資料庫匯出、加了說明的 ACQUA 腳本範例(見該資料夾 README)
@@ -538,7 +551,7 @@ MCC 那邊要有同名的擺位。API(兩個方向)見 [docs/MCC_MOTION_API.md](
 | 直接在 ACQUA 按開始不會換擺位 | 擺位只在從網頁開跑時切換 |
 | 條件式的數值比較未驗證 | `Relation` 2/3/4 的語意是推的,`condeval.py` 有標出來 |
 | 預測不是 ACQUA 本身 | 精靈「寫什麼」是照抄的(準);「條件擋不擋」是我們照條件式自己算的(Relation / Action 的語意從資料反推,用測項標題當標準答案校準;Relation 6 / 7 在 2026-12-22 發現寫反、已用五個資料庫 776 筆對過改正;「上層先決定」也是推的)。算錯時的後果有兜底:ACQUA 開「No measurements started…」→ 監看器按掉、這筆記成沒結果、整批繼續 |
-| BGN Wizard 讀不到題目 | 它自己畫視窗(`run_bgn_wizard_gui`),只能從條件式反推 `BGNSoftware` 等變數 |
+| 自己畫視窗的精靈讀不到選項 | 寫哪些變數讀得到(BGN Wizard 6 欄、wav 匯出 3 欄),但選項只有條件式提到的才有,其餘是文字欄,要照 HSL 接受的值填 |
 | 條件要用的量測值 | 例如 `Lvl_CodedUS_MAX`,由前面的測項算出來。開跑前只能警告,同一批沒有產生它的測項時,ACQUA 會開「Variable … does not exist」等人 |
 | 中止擋不住在途的那一筆 | 中止是「不送下一筆」。只剩一筆在跑時按下去會等它跑完 |
 | 硬體條件不對只標記不擋 | 量測中會抓到(見 SOP),標成 `hw_warn`,但**不會中止**:閒置時的接線不是量測時的接線,開跑前沒辦法事先判斷;要擋只能在量測已經開始之後 |
@@ -636,7 +649,7 @@ ACQUA 照樣回報 `PASS`,資料卻是廢的。更危險的是載入 `Teams_cham
 ```bash
 # 不需要 ACQUA、資料庫或服務 —— 不碰任何設備、不碰真的資料
 .venv\Scripts\python.exe tools\quality.py          # ⭐ 全部:編譯 / 相依 / lint / 型別 / 盤點 / 測試 / 覆蓋率
-.venv\Scripts\python.exe -m pytest                 # 只跑測試(472 個)
+.venv\Scripts\python.exe -m pytest                 # 只跑測試(485 個)
 .venv\Scripts\python.exe tools\check_context.py    # 上下文一致性(quality.py 也會跑)
 .venv\Scripts\python.exe tools\check_ui.py         # 前端與路由的機械化盤點(quality.py 也會跑)
 
@@ -698,7 +711,7 @@ ACQUA 照樣回報 `PASS`,資料卻是廢的。更危險的是載入 `Teams_cham
 | `blocking_windows` | 量測中 ACQUA 開的視窗怎麼處理(按 OK / 關掉 / 問人),見「視窗監看器」 |
 | `manual_items` | **備援**:讀不到腳本原始碼時(模擬、沒有 SQL)才用的「需人工」標題清單。平常看原始碼 |
 | `manual_items.document_smd_types` | 只顯示說明文件的測項(Info…)的 SMDType(預設 34)。ACQUA 對它回 Done、不存結果、不量訊號 → 不附硬體警告,`test_sop.py` 也不挑它 |
-| `wizard_scopes` | 只給讀不到題目的精靈(BGN Wizard):點它的「⋯」時顯示哪些前綴的變數 |
+| `wizard_scopes` | 備援:讀不到題目、也讀不出寫了哪些變數(例如讀不到 HSL)的精靈,點它的「⋯」時顯示哪些前綴的變數 |
 
 `prefs.json`(自動產生)記每個資料庫上次用的專案與 DUT,連線後會自動接回去。
 

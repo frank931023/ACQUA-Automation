@@ -1,5 +1,5 @@
 {
-  "state": "finished",
+  "state": "canceled",
   "mode": "selected",
   "comment": "sop-check",
   "database": "ACQUA_auto_v2026Aug",
@@ -7,7 +7,7 @@
   "project": "ZoomRooms_v2020Oct_v1",
   "measurement_object": "Front_of_Room",
   "started_at": 1798018211.775631,
-  "updated_at": 1798018324.008795,
+  "updated_at": 1798018944.044708,
   "planned": [
     {
       "row_id": 6857,
