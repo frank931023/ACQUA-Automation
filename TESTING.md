@@ -90,6 +90,10 @@
 | 模擬後端換專案時只清 MO 與測項,舊專案的結果 / 變數 / 預測留著(真機會全部作廢) | `test_failure_paths.py::test_switching_project_clears_everything_tied_to_the_old_one` |
 | 服務還在啟動(工作執行緒還沒好)時按 Stop,`/api/cancel` 回 500 | `test_api_branches.py::test_commands_explain_a_missing_or_broken_worker` |
 | `/api/run`、`/api/restore`、`/api/plans/<id>/prepare` 在工作執行緒不在時回 500 | 同上 |
+| 量測中跳出要人處理的視窗沒人回答 → 等到 900 秒逾時、整批停下(實機) | `test_winwatch.py::test_unanswered_window_is_dismissed_with_the_least_committal_button` 等 |
+| `BM_CLICK` 對不在前景的對話框沒效果,卻記成「已按下」(實機) | `test_winwatch.py::test_click_that_does_nothing_falls_back_to_wm_command`、`::test_click_is_only_reported_when_the_dialog_really_went_away` |
+| 收不掉的視窗被當成「處理過」,不再問 | `test_winwatch.py::test_window_that_stays_open_after_being_dismissed_is_asked_again` |
+| 跳出要人處理的視窗、但被人在 ACQUA 關掉的那一筆沒有標記(實機) | `test_com_loop.py::test_a_window_that_asks_flags_the_item_even_if_someone_closes_it` |
 
 ## 6. 實機驗證(會真的量測)
 
@@ -118,7 +122,19 @@
 原因是**現場條件**,不是流程:麥克風通道 2 沒有極化電壓、接線用到 USB Audio Host 但沒接 USB 音訊裝置
 (系統當下就標了「硬體條件不對」)→ 第 1 筆 7.1.1 量到的延遲是 −1228.8 ms / 相關 0 % → 第 2 筆用它補償,
 ACQUA 跳警告等人。流程照設計:不認得的視窗不亂按 → 等到逾時 → 後面不送 → 摘要列出。
-**要在接好 USB 裝置、供電正確的狀態下重跑一次才算這一輪的實機驗證完成。**
+
+### 2026-12-23 傍晚:改成「要人處理的視窗 = 這一筆有問題」之後
+
+現場條件沒變(使用者說沒有 USB 裝置,先假設硬體沒問題),測項同上三筆。
+
+| 輪 | 程式 | 結果 | 備註 |
+|---|---|---|---|
+| 1 | 只有「60 秒自動收」 | 8 / 8,**但不算數** | 60 秒到了監看器說「已按下 确定」,視窗卻還在 —— **`BM_CLICK` 對不在前景的對話框沒效果**。我手動用 `WM_COMMAND` 收掉(0.5 秒就關)才跑完。抓到 bug,修了 `click_button` |
+| 2 | + 按完確認消失、改送 `WM_COMMAND` | **8 / 8**(Word 22 MB / 406 秒) | 警告 23 秒就被人在 ACQUA 關掉 → 發現「只有自動收的才標記」會漏標 |
+| 3 | + 一跳出來就標記 | **7 / 7**(`--no-report`) | 7.1.5 標成「[警告] Delay < 0, can't compensate delay.(在 ACQUA 被關掉)」,摘要列出;警告 45 秒內被人關掉 |
+| 4 | 同 3,全程沒人碰 ACQUA | **7 / 7**(`--no-report`,113 秒) | 17:30:48 警告出現 → 17:31:49 等滿 60 秒自動按「确定」→ 1 秒後 7.1.5 出結果 → 第 3 筆照常量。7.1.5 標「(沒人回答,已自動按「确定」)」 |
+
+「要人處理的視窗」整條策略(標記 → 60 秒沒人回答自動收 → 整批繼續)在實機上都走過了。
 
 同一天另外對真機打過(唯讀):`/api/mos`、`/api/plans/<id>/mos`、`/api/plans/<id>/dut`(SQL)、
 `/api/health`、`/api/stream`(SSE)—— 都正常。換成新程式重開服務後,連線 / 換專案的上下文作廢
@@ -129,9 +145,9 @@ ACQUA 跳警告等人。流程照設計:不認得的視窗不亂按 → 等到�
 
 | 項目 | 原因 | 怎麼驗 |
 |---|---|---|
-| 逐項執行在**正常現場條件**下跑完整批(搬家後) | 12-23 那次現場沒接 USB 裝置、供電不對,第 2 筆卡住(§6) | 現場修好後 `tools/test_sop.py` |
+| 逐項執行在**正常現場條件**下跑完整批 | 12-23 現場沒接 USB 裝置、供電不對;流程 8 / 8 跑完,但數據是空訊號(§6) | 現場接好後 `tools/test_sop.py` |
 | SQL 讀取(`sqlcat` 本身) | 要 SQL Server。路由的分支用假 `SqlCatalog` 測;12-23 對真機唯讀打過 | 實機:序列頁選 DUT、計畫編輯器 |
-| 視窗監看器真的去按 ACQUA 的視窗(`winwatch` 的 Win32 部分) | 要 ACQUA 的視窗。12-23 實機有按到 TfrmDocViewer / TfrmResultView | `tools/test_sop.py` |
+| 視窗監看器真的去按 ACQUA 的視窗(`winwatch` 的 Win32 部分) | 要 ACQUA 的視窗。12-23 實機有按到 TfrmDocViewer / TfrmResultView;`WM_COMMAND` 按法對 #32770 警告有效 | `tools/test_sop.py` |
 | labCORE 讀寫(`labcore` 的 COM 部分) | 要 labCORE。12-23 實機有讀到供電狀態(標出通道 2 沒電) | `tools/labcore.py` |
 | 真的 MCC | MCC 還沒實作新約定 | `tools/fake_mcc.py` 已驗 HTTP 流程 |
 | 權限不足(資料夾沒寫入權)| 需要另一個 Windows 帳號 | 寫入失敗會丟 OSError → JSON 500 帶編號(errorhandler 有測) |

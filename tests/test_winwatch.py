@@ -83,17 +83,42 @@ def test_main_windows_are_never_touched():
 
 
 # ── 按鈕 ────────────────────────────────────────────
-def _controls(monkeypatch, controls, clicked):
+def _controls(monkeypatch, controls, clicked, closes_on=("BM_CLICK",)):
+    """假 Win32。closes_on:哪一種按法會讓對話框消失(BM_CLICK / WM_COMMAND)。"""
     monkeypatch.setattr(w, "_WIN32", True)
     monkeypatch.setattr(w, "dialog_controls", lambda _h: controls)
+    monkeypatch.setattr(w, "CLICK_SETTLE_SEC", 0)
+    shown = {"v": True}
 
     class _G:
         @staticmethod
         def SendMessage(h, *_a):
             clicked.append(h)
+            if "BM_CLICK" in closes_on:
+                shown["v"] = False
+
+        @staticmethod
+        def PostMessage(dialog, msg, wparam, lparam):
+            clicked.append(("WM_COMMAND", wparam & 0xFFFF, lparam))
+            if "WM_COMMAND" in closes_on:
+                shown["v"] = False
+
+        @staticmethod
+        def GetDlgCtrlID(h):
+            return 100 + h
+
+        @staticmethod
+        def IsWindow(_h):
+            return True
+
+        @staticmethod
+        def IsWindowVisible(_h):
+            return shown["v"]
 
     class _C:
         BM_CLICK = 0xF5
+        WM_COMMAND = 0x111
+        BN_CLICKED = 0
 
     monkeypatch.setattr(w, "win32gui", _G, raising=False)
     monkeypatch.setattr(w, "win32con", _C, raising=False)
@@ -117,6 +142,44 @@ def test_candidates_are_tried_in_order_and_accelerators_ignored(monkeypatch):
     _controls(monkeypatch, [{"hwnd": 7, "cls": "Button", "text": "&确定"}], clicked)
     assert w.click_button(0, ["OK", "确定"]) is True
     assert clicked == [7]
+
+
+def test_click_that_does_nothing_falls_back_to_wm_command(monkeypatch):
+    # 2026-12-23 實機:對話框不在前景,BM_CLICK 沒效果但照樣正常返回
+    clicked = []
+    _controls(monkeypatch, [{"hwnd": 5, "cls": "Button", "text": "确定"}], clicked,
+              closes_on=("WM_COMMAND",))
+    assert w.click_button(0, "确定") is True
+    assert clicked == [5, ("WM_COMMAND", 105, 5)]
+
+
+def test_click_is_only_reported_when_the_dialog_really_went_away(monkeypatch):
+    clicked = []
+    _controls(monkeypatch, [{"hwnd": 5, "cls": "Button", "text": "确定"}], clicked,
+              closes_on=())
+    assert w.click_button(0, "确定") is False         # 以前回 True,那一筆卡到逾時
+
+
+def test_click_survives_win32_errors(monkeypatch):
+    clicked = []
+    _controls(monkeypatch, [{"hwnd": 5, "cls": "Button", "text": "OK"}], clicked)
+
+    def boom(*_a):
+        raise OSError("access denied")
+
+    monkeypatch.setattr(w.win32gui, "SendMessage", boom)
+    assert w.click_button(0, "OK") is False
+
+
+def test_window_that_cannot_be_asked_about_counts_as_gone(monkeypatch):
+    clicked = []
+    _controls(monkeypatch, [], clicked)
+
+    def boom(_h):
+        raise OSError("invalid handle")
+
+    monkeypatch.setattr(w.win32gui, "IsWindow", boom)
+    assert w._gone(1, 0) is True
 
 
 def test_no_matching_button_clicks_nothing(monkeypatch):
@@ -218,13 +281,11 @@ def test_unanswered_window_is_dismissed_with_the_least_committal_button(
 def test_unanswered_window_without_a_usable_button_is_closed(monkeypatch):
     ww, pressed, closed, gave = _unanswered(monkeypatch, ["Range", "Flip"])
     ww._scan()
-    ww._scan()
     assert pressed == [] and len(closed) == 1 and gave[0]["pressed"] == ""
 
 
 def test_button_that_cannot_be_pressed_falls_back_to_close(monkeypatch):
     ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK"], click_ok=False)
-    ww._scan()
     ww._scan()
     assert pressed == ["OK"] and len(closed) == 1 and gave[0]["pressed"] == ""
 
@@ -234,6 +295,15 @@ def test_window_is_not_dismissed_inside_the_grace_period(monkeypatch):
     ww._scan()
     ww._scan()
     assert 40 in ww.pending and not pressed and not gave
+
+
+def test_window_that_stays_open_after_being_dismissed_is_asked_again(monkeypatch):
+    # 收不掉(按不到、WM_CLOSE 也沒用)的不能被當成「處理過了」安靜地擋到逾時
+    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK"], click_ok=False)
+    ww._scan()                                  # 問 → 寬限 0 → 收(收不掉)
+    assert len(gave) == 1 and not ww.pending
+    ww._scan()                                  # 還開著 → 重新問、再收一次
+    assert len(ww.asked) == 2 and len(gave) == 2
 
 
 def test_without_a_grace_period_it_waits_for_a_human_forever(monkeypatch):
@@ -249,7 +319,6 @@ def test_dry_run_dismisses_nothing_but_still_reports(monkeypatch):
     ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK"])
     ww.dry_run = True
     ww._scan()
-    ww._scan()
     assert not pressed and not closed and gave[0]["pressed"] == "OK"
 
 
@@ -260,6 +329,5 @@ def test_a_broken_give_up_callback_does_not_stop_the_watcher(monkeypatch):
         raise RuntimeError("callback broke")
 
     ww.on_give_up = boom
-    ww._scan()
     ww._scan()                                  # 不丟例外
     assert pressed == ["OK"] and not ww.pending

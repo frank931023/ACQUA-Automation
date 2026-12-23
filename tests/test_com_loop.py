@@ -210,27 +210,65 @@ def test_grace_period_comes_from_config(tmp_path, monkeypatch):
                                    {"unanswered_window_sec": None})["ask_grace"] is None
 
 
-def test_unanswered_window_is_welded_into_that_result_only(tmp_path, monkeypatch):
+def _run_with_windows(tmp_path, monkeypatch, during_first):
+    """跑兩筆;第一筆量測中呼叫 during_first(callbacks, backend) 模擬視窗事件。"""
     b = Fake(tmp_path, events={11: EMEResult.MEAS_DONE_OK, 12: EMEResult.MEAS_DONE_OK})
-    give_up = _real_watcher_callbacks(b, monkeypatch)["on_give_up"]
+    cb = _real_watcher_callbacks(b, monkeypatch)
     plain_wait = Fake._wait_item
 
     def wait(self, title, timeout):
-        if self._current_row_id == 11:           # 第一筆量測中跳了警告,沒人回答
-            give_up({"title": "警告", "message": "Delay < 0,\n can't compensate delay.",
-                     "pressed": "确定"})
-            give_up({"title": "Diagram", "message": "", "pressed": ""})
+        if self._current_row_id == 11:
+            during_first(cb, self)
         return plain_wait(self, title, timeout)
 
     monkeypatch.setattr(Fake, "_wait_item", wait)
     b.run_smds([11, 12])
-    res = {r["row_id"]: r for r in b.state.snapshot()["results"]}
+    return b, {r["row_id"]: r for r in b.state.snapshot()["results"]}
+
+
+WARN = {"hwnd": 7, "cls": "#32770", "title": "警告",
+        "message": "Delay < 0,\n can't compensate delay."}
+
+
+def test_a_window_that_asks_flags_the_item_even_if_someone_closes_it(tmp_path, monkeypatch):
+    # 2026-12-23 實機第二輪:警告 23 秒就被人在 ACQUA 關掉 —— 這一筆照樣有問題
+    def during(cb, _b):
+        cb["on_change"]([dict(WARN)])                       # 跳出來
+        cb["on_change"]([])                                 # 被別人關掉
+
+    b, res = _run_with_windows(tmp_path, monkeypatch, during)
     assert res[11]["passed"] is True                        # 判定照 ACQUA 的記
-    assert res[11]["window_warn"] == ("[警告] Delay < 0, can't compensate delay.(已按「确定」); "
-                                      "[Diagram](已關閉)")
+    assert res[11]["window_warn"] == "[警告] Delay < 0, can't compensate delay.(在 ACQUA 被關掉)"
     assert res[12]["window_warn"] == ""                     # 下一筆重新算
     assert b.state.snapshot()["summary"]["window_warn"] == 1
     assert len(b.project.sent) == 2                         # 整批繼續
     logs = [e["text"] for e in b.state.events_since(0) if e["kind"] == "log"]
-    assert any("1 筆量測中有視窗沒人處理" in t for t in logs)
+    assert any("1 筆量測中 ACQUA 跳出要人處理的視窗" in t for t in logs)
     assert b.state.runlog.load()["done"][0]["window_warn"].startswith("[警告]")
+
+
+def test_how_it_was_closed_is_recorded(tmp_path, monkeypatch):
+    def during(cb, backend):
+        cb["on_change"]([dict(WARN), {"hwnd": 8, "cls": "#32770", "title": "Diagram"}])
+        cb["on_change"]([dict(WARN)])                       # 同一個再報一次:不重複記
+        cb["on_give_up"](dict(WARN, pressed="确定"))
+        backend._watcher = type("W", (), {"answer": lambda self, h, a: True})()
+        backend.answer_blocking_window(8, "click:取消")
+        cb["on_give_up"]({"hwnd": 9, "title": "错误", "message": "", "pressed": ""})
+
+    _b, res = _run_with_windows(tmp_path, monkeypatch, during)
+    assert res[11]["window_warn"] == (
+        "[警告] Delay < 0, can't compensate delay.(沒人回答,已自動按「确定」); "
+        "[Diagram](網頁上回答:click:取消); "
+        "[错误](沒人回答,已自動關閉)")
+
+
+def test_web_answer_for_an_unknown_window_records_nothing(tmp_path, monkeypatch):
+    def during(_cb, backend):
+        backend._watcher = type("W", (), {"answer": lambda self, h, a: True})()
+        backend.answer_blocking_window(55, "close")         # 這一筆沒記過的視窗
+        backend._watcher = type("W", (), {"answer": lambda self, h, a: False})()
+        backend.answer_blocking_window(56, "close")         # 回答失敗
+
+    _b, res = _run_with_windows(tmp_path, monkeypatch, during)
+    assert res[11]["window_warn"] == ""

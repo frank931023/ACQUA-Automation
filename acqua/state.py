@@ -133,7 +133,7 @@ class SharedState:
                                       if r.get("setup_warn")),
                     # 量測當下硬體條件不對(供電 / USB)—— 一樣會 PASS,一樣要看得到
                     "hw_warn": sum(1 for r in self.results if r.get("hw_warn")),
-                    # 量測中 ACQUA 跳出要人處理的視窗、沒人回答被收掉 —— 這一筆有問題
+                    # 量測中 ACQUA 跳出要人處理的視窗(不管最後誰收的)—— 這一筆有問題
                     "window_warn": sum(1 for r in self.results if r.get("window_warn")),
                 },
                 "seq": self._seq,
@@ -160,7 +160,7 @@ class SharedState:
         是為了讓它跟著 CSV、跟著 runs/current.json 一起活下來。
 
         `hw_warn` 同理:量測進行中取樣到的硬體條件問題(見 labcore.condition_issues)。
-        `window_warn` 同理:量測中 ACQUA 跳出要人處理、沒人回答被收掉的視窗
+        `window_warn` 同理:量測中 ACQUA 跳出要人處理的視窗與最後怎麼收的
         (見 winwatch「問人沒人回答」)。判定照 ACQUA 的記,但這一筆有問題。
         `source` 是判定從哪來:"event" = ACQUA 的結果事件,"sql" = 沒收到事件、
         從資料庫查到 ACQUA 確實存了一筆,"ours" = 我們自己標的負數碼。

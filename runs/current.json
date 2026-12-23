@@ -1,13 +1,13 @@
 {
-  "state": "running",
+  "state": "finished",
   "mode": "selected",
   "comment": "sop-check",
   "database": "ACQUA_auto_v2026Aug",
   "project_group": "(Unsorted Projects)",
   "project": "ZoomRooms_v2020Oct_v1",
   "measurement_object": "Front_of_Room",
-  "started_at": 1798016285.4274092,
-  "updated_at": 1798016294.8483071,
+  "started_at": 1798018211.775631,
+  "updated_at": 1798018324.008795,
   "planned": [
     {
       "row_id": 6857,
@@ -35,7 +35,35 @@
       "source": "event",
       "passed": true,
       "retries": 0,
-      "ts": 1798016294.8483071
+      "ts": 1798018220.9436967
+    },
+    {
+      "title": "7.1.5 Send path - frequency response_Conf",
+      "row_id": 6858,
+      "status": "Not OK",
+      "code": 3,
+      "path": "ZoomRooms_v2020Oct_v1 / COS_auto_Tiny / Basic Test_using Mouth only",
+      "setup_warn": "",
+      "hw_warn": "訊號接在麥克風通道 2,但那一組的極化電壓是關的 —— 量測會通過但數據是錯的; 接線用到 USB Audio Host,但沒有接任何 USB 音訊裝置 —— 量到的是空訊號",
+      "window_warn": "[警告] Delay < 0, can't compensate delay.(沒人回答,已自動按「确定」)",
+      "source": "event",
+      "passed": false,
+      "retries": 0,
+      "ts": 1798018312.1006515
+    },
+    {
+      "title": "7.2.1 Receive path - delay",
+      "row_id": 6859,
+      "status": "Not OK",
+      "code": 3,
+      "path": "ZoomRooms_v2020Oct_v1 / COS_auto_Tiny / Basic Test_using Mouth only",
+      "setup_warn": "",
+      "hw_warn": "訊號接在麥克風通道 2,但那一組的極化電壓是關的 —— 量測會通過但數據是錯的; 接線用到 USB Audio Host,但沒有接任何 USB 音訊裝置 —— 量到的是空訊號",
+      "window_warn": "",
+      "source": "event",
+      "passed": false,
+      "retries": 0,
+      "ts": 1798018322.1804118
     }
   ]
 }

@@ -71,8 +71,11 @@ ACQUA 跑到某些測項會開視窗等人操作。依**在一筆量測裡的角
     ① 把內容記進 log(收掉之後就看不到了)
     ② 按最不往前推的那顆:取消 > 關閉 > 確定(DISMISS_BUTTONS);都沒有就 WM_CLOSE。
        逐項送,所以「取消」只取消這一筆,不會連累後面的
-    ③ 呼叫 on_give_up(info) —— 後端把這一筆標成「量測中有視窗沒人處理」,
-       結果照 ACQUA 的判定記,但跑完的摘要會列出來(跟硬體條件不對一樣的待遇)
+    ③ 呼叫 on_give_up(info),後端記下「沒人回答,已自動按 X」
+後端在視窗**一進待決清單**(on_change)就把這一筆標成有問題 —— 不管最後是網頁上
+回答、在 ACQUA 被人關掉、還是這裡自動收的。結果照 ACQUA 的判定記,但跑完的摘要
+會列出來(跟硬體條件不對一樣的待遇)。2026-12-23 實機第二輪:警告 23 秒就被人在
+ACQUA 關掉,只看「自動收掉」的話那一筆就漏標了。
 ask_grace=None 時不自動收(舊行為,只問人)。
 
 規則放在 config.json 的 blocking_windows,之後冒出新的對話框加一行即可。
@@ -343,11 +346,35 @@ def _label(text):
     return str(text or "").replace("&", "").strip()
 
 
+#: 按下按鈕後,等對話框消失最多幾秒(每 0.1 秒看一次)
+CLICK_SETTLE_SEC = 1.5
+
+
+def _gone(hwnd, within):
+    """對話框在 within 秒內有沒有消失(關掉,或 Delphi 表單被隱藏)。"""
+    deadline = time.monotonic() + within
+    while True:
+        try:
+            if not (win32gui.IsWindow(hwnd) and win32gui.IsWindowVisible(hwnd)):
+                return True
+        except Exception:                               # noqa: BLE001 — 問不到就當它不在了
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+
+
 def click_button(hwnd, text):
-    """按下對話框上文字符合的按鈕。
+    """按下對話框上文字符合的按鈕。**對話框真的消失才回 True。**
 
     text 可以是一個字串(支援萬用字元)或候選清單 —— 清單依序找,
     按下**第一個存在的**。不同語言的 ACQUA 按鈕字不同,所以規則給多個候選。
+
+    ⚠️ BM_CLICK 送到不在前景的對話框時可能**沒有任何效果**,SendMessage 照樣正常返回
+       (Windows 文件也這樣寫)。2026-12-23 實機:過夜 ACQUA 不在前景,「Delay < 0」
+       的「确定」按了沒反應,監看器卻以為按掉了,那一筆卡到逾時。所以按完要確認;
+       沒消失就改用不靠前景的做法 —— 對對話框送 WM_COMMAND(BN_CLICKED,按鈕 hwnd),
+       實測同一個框 0.5 秒就關了。兩種都不行回 False(呼叫端會改成問人)。
     """
     if not _WIN32:
         return False
@@ -357,12 +384,21 @@ def click_button(hwnd, text):
         for c in buttons:
             have = _label(c["text"])
             if have == _label(want) or fnmatch.fnmatch(have, _label(want)):
-                try:
-                    win32gui.SendMessage(c["hwnd"], win32con.BM_CLICK, 0, 0)
-                    return True
-                except Exception:                       # noqa: BLE001
-                    return False
+                return _press(hwnd, c["hwnd"])
     return False
+
+
+def _press(dialog, button):
+    try:
+        win32gui.SendMessage(button, win32con.BM_CLICK, 0, 0)
+        if _gone(dialog, CLICK_SETTLE_SEC):
+            return True
+        cid = win32gui.GetDlgCtrlID(button)
+        win32gui.PostMessage(dialog, win32con.WM_COMMAND,
+                             (win32con.BN_CLICKED << 16) | (cid & 0xFFFF), button)
+        return _gone(dialog, CLICK_SETTLE_SEC)
+    except Exception:                                   # noqa: BLE001
+        return False
 
 
 def leftover_windows(rules=None):
@@ -674,6 +710,11 @@ class WindowWatcher:
                 self.pending.pop(info["hwnd"], None)
         for info in stale:
             self._dismiss(info)
+        with self._lock:
+            # 忘掉「處理過」:要是還開著(收不掉),下一圈會重新問、再等一次寬限,
+            # 而不是被當成已處理、安靜地擋到逾時
+            gone = {i["hwnd"] for i in stale}
+            self._handled = {k for k in self._handled if k[0] not in gone}
         if stale:
             self._changed()
 

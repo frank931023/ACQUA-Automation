@@ -30,6 +30,7 @@
 
 執行緒約束:本類別的所有方法只能在 AcquaWorker 那一條執行緒上呼叫。
 """
+import threading
 import time
 
 from .backend_base import AcquaBackend
@@ -165,7 +166,10 @@ class ComBackend(AcquaBackend):
         #: 這一筆量測進行中取樣到的硬體條件問題(labcore.condition_issues),
         #: 記結果時焊進去。每筆送出前清空。
         self._hw_issues = []
-        self._window_issues = []       # 這一筆量測中沒人處理、被收掉的視窗(監看執行緒寫入)
+        # 這一筆量測中跳出、要人處理的視窗 {hwnd: {title, message, how}}。
+        # 監看執行緒與 Flask 請求執行緒都會寫,所以有鎖(見 _note_window)
+        self._window_issues = {}
+        self._window_lock = threading.Lock()
 
     # ── 生命週期 ────────────────────────────────────
     def initialize(self):
@@ -327,7 +331,7 @@ class ComBackend(AcquaBackend):
         desc = EMEResult.describe(code)
         # 只顯示說明文件的測項不量訊號 —— 那段時間的供電 / USB 狀態跟它無關
         hw = "" if self.is_document(rid) else "; ".join(self._hw_issues)
-        win = "; ".join(self._window_issues)
+        win = self._window_summary()
         rec = self.state.add_result(title, rid, desc, passed, code=code,
                                     path=self._path_of(rid), hw_warn=hw,
                                     window_warn=win, source=source)
@@ -1397,7 +1401,8 @@ class ComBackend(AcquaBackend):
         self._meas_started = False
         self._current_row_id = smd["row_id"]
         self._hw_issues = []
-        self._window_issues = []
+        with self._window_lock:
+            self._window_issues = {}
 
     def _end_batch(self, batch):
         if batch.get("watcher"):
@@ -1486,6 +1491,9 @@ class ComBackend(AcquaBackend):
         rules = self.config.get("blocking_windows") or DEFAULT_RULES
 
         def on_change(pending):
+            # 要人處理的視窗一跳出來,這一筆就有問題 —— 不管最後是誰、怎麼收的
+            for info in pending:
+                self._note_window(info)
             # 可能同時有好幾個在等(殘留的錯誤對話框 + 這一筆的提示)。畫面一次
             # 給最早的那一個;回答掉或被別人關掉,下一個自動補上 —— 不會被蓋掉。
             first = pending[0] if pending else None
@@ -1496,11 +1504,9 @@ class ComBackend(AcquaBackend):
             })
 
         def on_give_up(info):
-            # 監看執行緒上呼叫:只動 list,不碰 COM。量測那一側記結果時讀
-            msg = " ".join((info.get("message") or "").split())
-            self._window_issues.append(
-                f"[{info['title']}] {msg[:160]}".strip()
-                + (f"(已按「{info['pressed']}」)" if info.get("pressed") else "(已關閉)"))
+            self._note_window(info, how=(
+                f"沒人回答,已自動按「{info['pressed']}」" if info.get("pressed")
+                else "沒人回答,已自動關閉"))
 
         grace = self.config.get("run", {}).get("unanswered_window_sec", 60)
         w = WindowWatcher(rules=rules, log=self.state.log, on_change=on_change,
@@ -1520,7 +1526,37 @@ class ComBackend(AcquaBackend):
         if not w:
             self.state.log("沒有正在運作的視窗監看器,無法回覆", "warn")
             return False
-        return w.answer(int(hwnd), action)      # 畫面由 on_change 更新
+        ok = w.answer(int(hwnd), action)        # 畫面由 on_change 更新
+        if ok:
+            self._note_window({"hwnd": int(hwnd)}, how=f"網頁上回答:{action}")
+        return ok
+
+    def _note_window(self, info, how=None):
+        """把一個要人處理的視窗記到**目前這一筆**上。
+
+        只碰 dict 與鎖 —— 從監看執行緒(on_change / on_give_up)與 Flask 請求執行緒
+        (answer_blocking_window)呼叫,不能碰 COM。how 是最後怎麼收的;
+        沒有更新就是在 ACQUA 那邊被關掉(人按的,或 ACQUA 自己收的)。
+        """
+        hwnd = int(info.get("hwnd") or 0)
+        with self._window_lock:
+            entry = self._window_issues.get(hwnd)
+            if entry is None:
+                if not info.get("title"):
+                    return                          # 不是這一筆記過的視窗
+                entry = self._window_issues[hwnd] = {
+                    "title": info["title"],
+                    "message": " ".join((info.get("message") or "").split())[:160],
+                    "how": "在 ACQUA 被關掉"}
+            if how:
+                entry["how"] = how
+
+    def _window_summary(self):
+        """這一筆的 window_warn 字串;沒有要人處理的視窗回 ""。"""
+        with self._window_lock:
+            items = list(self._window_issues.values())
+        return "; ".join(f"[{e['title']}] {e['message']}".strip() + f"({e['how']})"
+                         for e in items)
 
     def active_hardware_setting(self):
         """目前選用的硬體設定名稱。跑之前記進 log,事後才查得到用了什麼。"""

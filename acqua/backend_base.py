@@ -195,7 +195,7 @@ class AcquaBackend(ABC):
                 f"=== 結束:{snap['passed']} PASS / {snap['failed']} FAIL"
                 + (f" ・ ⚠️ {warn} 筆擺位未套用" if warn else "")
                 + (f" ・ ⚠️ {hw_warn} 筆硬體條件不對" if hw_warn else "")
-                + (f" ・ ⚠️ {win_warn} 筆量測中有視窗沒人處理" if win_warn else "") + " ===")
+                + (f" ・ ⚠️ {win_warn} 筆量測中 ACQUA 跳出要人處理的視窗" if win_warn else "") + " ===")
 
     def _may_continue(self, i: int, total: int) -> bool:
         """兩筆之間的閘:中止就回 False;暫停就在這裡等(期間照打訊息幫浦)。"""
@@ -282,15 +282,14 @@ class AcquaBackend(ABC):
             "⚠️ 有 %d 筆量測時硬體條件不對 —— 這些數據不可信,判定是 PASS 也一樣")
 
     def log_window_warnings(self) -> int:
-        """跑完把「量測中 ACQUA 跳出要人處理的視窗、沒人回答被收掉」的清單再印一次。
+        """跑完把「量測中 ACQUA 跳出要人處理的視窗」的清單再印一次。
 
         要人決定的視窗代表這一筆不該在全自動裡跑(見 winwatch「問人沒人回答」),
-        判定照 ACQUA 的記,但要看得出是哪幾筆、跳了什麼。
+        不管最後是誰收的。判定照 ACQUA 的記,但要看得出是哪幾筆、跳了什麼、怎麼收的。
         """
         return self._log_flagged(
             "window_warn", "window_warning",
-            "⚠️ 有 %d 筆量測中 ACQUA 跳出要人處理的視窗(沒人回答,已自動收掉)"
-            " —— 這幾筆有問題,要回頭看")
+            "⚠️ 有 %d 筆量測中 ACQUA 跳出要人處理的視窗 —— 這幾筆有問題,要回頭看")
 
     def _log_flagged(self, field: str, csv_column: str, headline: str) -> int:
         """結果上帶著 field 疑慮的,列出前 20 筆,回傳筆數。"""

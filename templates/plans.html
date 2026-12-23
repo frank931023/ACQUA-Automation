@@ -1391,7 +1391,7 @@ async function runSeq() {
         setupWarn: (S.setup_not_applied || []).slice(),
         // 量測當下硬體條件不對的筆數(供電 / USB)—— 同樣是 PASS 也不能信
         hwWarn: sm.hw_warn || 0,
-        // 量測中 ACQUA 跳出要人處理的視窗、沒人回答被收掉的筆數 —— 這幾筆有問題
+        // 量測中 ACQUA 跳出要人處理的視窗的筆數(不管最後誰收的)—— 這幾筆有問題
         winWarn: sm.window_warn || 0,
         comment,
       });
@@ -1417,7 +1417,7 @@ async function runSeq() {
                 `${tot.pass} pass / ${tot.fail} fail`
                 + (tot.sw ? ` — ⚠️ ${tot.sw} without the required setup` : '')
                 + (tot.hw ? ` — ⚠️ ${tot.hw} with the hardware not ready` : '')
-                + (tot.win ? ` — ⚠️ ${tot.win} where ACQUA asked and nobody answered` : ''));
+                + (tot.win ? ` — ⚠️ ${tot.win} where ACQUA stopped to ask` : ''));
     showDone(Math.round((Date.now() - t0) / 1000));
   }
 }
@@ -1445,8 +1445,8 @@ function showDone(secs) {
             + ` required setup</b>` : '')
     + (hw ? ` · <b style="color:var(--warn)">⚠️ ${hw} with the hardware`
             + ` not ready</b>` : '')
-    + (win ? ` · <b style="color:var(--warn)">⚠️ ${win} where ACQUA asked`
-             + ` and nobody answered</b>` : '');
+    + (win ? ` · <b style="color:var(--warn)">⚠️ ${win} where ACQUA`
+             + ` stopped to ask</b>` : '');
 
   // 每一個計畫各自的成績 —— 序列的重點就是「這幾批分別如何」
   $('#dn-steps').innerHTML = stepResults.length
@@ -1460,7 +1460,7 @@ function showDone(secs) {
             (r.setupWarn || []).length
               ? ` <b style="color:var(--warn)">⚠️${r.setupWarn.length}</b>` : ''
           }${r.hwWarn ? ` <b style="color:var(--warn)" title="hardware not ready">⚡${r.hwWarn}</b>` : ''
-          }${r.winWarn ? ` <b style="color:var(--warn)" title="ACQUA asked, nobody answered">▣${r.winWarn}</b>` : ''
+          }${r.winWarn ? ` <b style="color:var(--warn)" title="ACQUA stopped to ask">▣${r.winWarn}</b>` : ''
           }</span>
         </div>`).join('')
     : '<div class="hint">No plan finished.</div>';
