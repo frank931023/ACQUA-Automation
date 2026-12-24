@@ -38,7 +38,7 @@
 
 | 現象 | 原因 | 處理 |
 |---|---|---|
-| 一直顯示「No MCC address — simulated」 | ⚙ Settings 沒填 IP | 填 IP、Save、Test connection |
+| 一直顯示「No MCC address — simulated」 | ⚙ Settings 沒填 IP;或 12-24 前的版本:打完 IP 點別處,5 秒後欄位被重讀清空,Save 存了空的 | 填 IP、Save,上面的標籤變「Connected mode」才算存進去;Test connection 測的是欄位裡打的位址 |
 | Test connection「Cannot reach」 | IP / port 錯、MCC 沒開、防火牆 | 在 ACQUA 那台 `curl http://<IP>:<port>/api/health` |
 | 「has no /api/health」 | 那個位址有東西在回,但不是 MCC | 檢查 port |
 | `logs/mcc_reports.md` 一直沒有東西 | 服務只聽 127.0.0.1,MCC 打不到 | `.env` 設 `ACQUA_WEB_HOST=0.0.0.0` 並重開;⚙ 頁會提醒 |

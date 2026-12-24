@@ -52,7 +52,7 @@ ACQUA Automation 這邊**完全沒有位置資料**:沒有房間座標、沒有�
 | Token | MCC 有設 `API_TOKEN` 就填同一個值;兩個方向都用它(見 §5)。畫面不會顯示已存的 token |
 | Setups | 擺位名稱清單,使用者自己加;放切換點時的下拉選單只列這些 |
 
-**Test connection** 打 `GET /api/health`,200 就算通(什麼都不動)。
+**Test connection** 打 `GET /api/health`,200 就算通(什麼都不動、什麼都不存)。測的是欄位裡打的位址,還沒按 Save 也能先測。
 
 ### 擺位名稱規則
 

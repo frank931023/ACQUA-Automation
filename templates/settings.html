@@ -126,8 +126,12 @@ function show(v) {
   $('#mode').textContent = v.kind === 'http'
     ? `Connected mode — moves are sent to http://${m.host}:${m.port}`
     : 'Simulated — no MCC address, setup switches are only logged';
-  if (document.activeElement !== $('#host')) $('#host').value = m.host || '';
-  if (document.activeElement !== $('#port')) $('#port').value = m.port || '';
+  // 每 5 秒會重讀一次設定:使用者打了還沒存的位址不能被蓋回去(以前只看游標在不在欄位裡,
+  // 打完 IP 點別的地方,下一次重讀就把它清成已存的空值,按 Save 存進去的就是空的)
+  if (!mccDirty) {
+    $('#host').value = m.host || '';
+    $('#port').value = m.port || '';
+  }
   $('#tok-hint').textContent = m.has_token ? 'A token is set (hidden).' : 'No token set.';
   $('#btn-tokclear').style.display = m.has_token ? '' : 'none';
   $('#rule').textContent = 'Rule: ' + v.name_rule + '.';
@@ -179,13 +183,27 @@ async function load() {
 
 function say(el, text, ok) { el.textContent = text; el.className = 'msg ' + (ok ? 'ok' : 'bad'); }
 
-$('#btn-save').onclick = async () => {
+// 位址欄有沒存的修改 → 自動重讀不覆蓋,並提示要按 Save
+let mccDirty = false;
+for (const id of ['#host', '#port', '#token']) {
+  $(id).addEventListener('input', () => {
+    mccDirty = true;
+    say($('#mcc-msg'), 'Not saved yet — press Save (Test connection tests what is typed here).', false);
+  });
+}
+
+function mccForm() {
   const body = {host: $('#host').value.trim(), port: $('#port').value.trim()};
   const tok = $('#token').value;
   if (tok) body.token = tok;
-  const r = await call('/acqua/api/settings/mcc', 'POST', body);
+  return body;
+}
+
+$('#btn-save').onclick = async () => {
+  const r = await call('/acqua/api/settings/mcc', 'POST', mccForm());
   if (!r.ok) return say($('#mcc-msg'), r.error || 'Save failed', false);
   $('#token').value = '';
+  mccDirty = false;
   show(r);
   say($('#mcc-msg'), r.mcc.host ? 'Saved — the next setup switch goes to this MCC.'
                                 : 'Saved — no address, setup switches are simulated.', true);
@@ -199,8 +217,10 @@ $('#btn-tokclear').onclick = async () => {
 };
 
 $('#btn-test').onclick = async () => {
-  say($('#mcc-msg'), 'Testing… (uses the saved address)', true);
-  const r = await call('/acqua/api/settings/mcc/test', 'POST', {});
+  // 測欄位裡打的位址(沒按 Save 也能先測);什麼都不存
+  const body = mccForm();
+  say($('#mcc-msg'), `Testing ${body.host || '(no address)'}… nothing is saved`, true);
+  const r = await call('/acqua/api/settings/mcc/test', 'POST', body);
   say($('#mcc-msg'), r.detail || r.error || '?', !!r.reachable);
 };
 

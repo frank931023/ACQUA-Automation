@@ -340,6 +340,26 @@ def test_report_url_and_test_connection_use_the_saved_address(appmod, client):
     assert appmod._report_url() == ""
 
 
+def test_test_connection_tries_the_typed_address_without_saving_it(appmod, client, monkeypatch):
+    from acqua import crane
+    seen = []
+    monkeypatch.setattr(crane.HttpCrane, "ping",
+                        lambda self: (seen.append((self.base, self.token)) or (True, "MCC answered")))
+    before = call(client, "GET", "/acqua/api/settings")[1]["mcc"]
+    b = call(client, "POST", "/acqua/api/settings/mcc/test",
+             {"host": "192.168.1.50", "port": "5001", "token": "typed"})[1]
+    assert b["reachable"] and b["kind"] == "http" and "192.168.1.50:5001" in b["detail"]
+    assert seen == [("http://192.168.1.50:5001", "typed")]
+    # 沒打 token → 用存著的;打的位址沒被存
+    call(client, "POST", "/acqua/api/settings/mcc/test", {"host": "10.0.0.2"})
+    assert seen[-1] == ("http://10.0.0.2:5001", appmod.mcc_settings.token())
+    assert call(client, "GET", "/acqua/api/settings")[1]["mcc"] == before
+    # 空的、不合法的
+    b = call(client, "POST", "/acqua/api/settings/mcc/test", {"host": ""})[1]
+    assert b["reachable"] is False and b["kind"] == "mock"
+    assert call(client, "POST", "/acqua/api/settings/mcc/test", {"host": "a b"})[0] == 400
+
+
 def test_routes_without_a_bridge_or_run_log(appmod, client, monkeypatch):
     monkeypatch.setattr(appmod, "bridge", None)
     assert call(client, "POST", "/acqua/api/setup-preflight", {"plan_ids": []})[0] == 503

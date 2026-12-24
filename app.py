@@ -32,7 +32,7 @@ from acqua.crane import local_address_toward, make_crane
 from acqua.errors import AcquaError, best_effort
 from acqua.context import project_id_of
 from acqua.mccreport import MccReports
-from acqua.mccsettings import NAME_RULE, MccSettings
+from acqua.mccsettings import NAME_RULE, MccSettings, parse_host
 from acqua.prefs import Prefs
 from acqua.runlog import RunLog
 from acqua.setupcoord import SetupCoordinator, switches_for_run
@@ -385,9 +385,27 @@ def api_settings_mcc():
 
 @acqua_bp.route("/api/settings/mcc/test", methods=["POST"])
 def api_settings_mcc_test():
-    """[*] Test connection:GET <MCC>/api/health。什麼都不動。"""
-    ok, detail = bridge.ping() if bridge else (False, "Crane bridge is not initialised")
-    return jsonify(ok=True, reachable=ok, detail=detail, kind=bridge.kind if bridge else None)
+    """[*] Test connection:GET <MCC>/api/health。什麼都不動、什麼都不存。
+
+    body 有 host → 測「欄位裡打的」位址(還沒按 Save 也能先測;token 沒打就用存著的);
+    body 沒有 host → 測已存的位址(現在換擺位真正會用的那個)。
+    """
+    body = request.get_json(silent=True) or {}
+    if "host" not in body:
+        ok, detail = bridge.ping() if bridge else (False, "Crane bridge is not initialised")
+        return jsonify(ok=True, reachable=ok, detail=detail, kind=bridge.kind if bridge else None)
+    try:
+        host, port = parse_host(body.get("host"), body.get("port"))
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    if not host:
+        return jsonify(ok=True, reachable=False, kind="mock",
+                       detail="No address entered - type the MCC's IP address first")
+    probe = make_crane("http://%s:%d" % (host, port),
+                       str(body.get("token") or "").strip() or mcc_settings.token())
+    ok, detail = probe.ping()
+    return jsonify(ok=True, reachable=ok, detail="http://%s:%d - %s" % (host, port, detail),
+                   kind=probe.kind)
 
 
 @acqua_bp.route("/api/settings/setups", methods=["POST"])
