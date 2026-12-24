@@ -6,6 +6,7 @@
 讀得到表單的精靈(照 HSL 規則)另見 tests/test_scriptwiz.py。
 """
 from acqua import wizard as wz
+from acqua.wizard import KEEPS_ACQUA
 from acqua.backend_mock import MockBackend
 from acqua.condeval import run_check
 from acqua.state import SharedState
@@ -48,7 +49,7 @@ def test_exact_wizard_writes_every_answer_and_its_constants():
 def test_exact_radio_left_unanswered_uses_the_wizard_default_and_says_so():
     w, _, notes = wz.dut_writes({"R1": True}, EXACT, [])
     assert w["T"] == "Personal"
-    assert any("T" in n and "預設" in n for n in notes)
+    assert any("T" in n and "default" in n for n in notes)
 
 
 def test_greyed_out_question_is_deleted_not_written():
@@ -93,7 +94,7 @@ def test_unticked_box_that_acqua_still_has_true_is_turned_off():
 def test_unset_choice_is_kept_but_reported():
     w, _, notes = wz.dut_writes({"BGN_premium": True}, INFERRED, [_cur("BGNSoftware", "HAE")])
     assert "BGNSoftware" not in w
-    assert any("沿用" in n and "HAE" in n for n in notes)
+    assert any(KEEPS_ACQUA in n and "HAE" in n for n in notes)
 
 
 def test_measured_variables_are_never_touched():
@@ -272,7 +273,7 @@ def test_inferred_box_given_in_the_plan_is_written_as_given():
     writes, _, notes = wz.dut_writes({"BGN_premium": True}, INFERRED,
                                      [_cur("BGN_premium", False), _cur("BGNSoftware", "HAE")])
     assert writes["BGN_premium"] is True
-    assert any("BGNSoftware" in n and "沿用" in n for n in notes)
+    assert any("BGNSoftware" in n and KEEPS_ACQUA in n for n in notes)
 
 
 def test_truthy_reads_acqua_strings_like_a_person_would():

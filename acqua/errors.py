@@ -67,5 +67,5 @@ def best_effort(what: str, logger: Optional[logging.Logger] = None,
     try:
         yield
     except Exception as exc:                                # noqa: BLE001 — 這支的目的就是這個
-        (logger or log).log(level, "%s失敗(不影響流程):%s: %s",
+        (logger or log).log(level, "could not %s (carrying on): %s: %s",
                             what, type(exc).__name__, exc)

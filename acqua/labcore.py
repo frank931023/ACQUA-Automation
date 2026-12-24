@@ -77,19 +77,19 @@ def connect():
     try:
         import win32com.client as w
     except ImportError as exc:                              # noqa: BLE001
-        raise LabCoreUnavailable("沒有 pywin32:%s" % exc) from exc
+        raise LabCoreUnavailable("pywin32 is missing: %s" % exc) from exc
 
     try:
         ctrl = w.Dispatch(PROGID)
         if int(ctrl.Count) < 1:
-            raise LabCoreUnavailable("找不到 labCORE 裝置")
+            raise LabCoreUnavailable("no labCORE device found")
         dev = ctrl.Items(0)
         blocks = dev.AudioWiring.Blocks
         for i in range(blocks.Count):
             b = blocks.Items(i)
             if b.ID == "mic|0|":
                 return dev, b.Settings
-        raise LabCoreUnavailable("這台 labCORE 沒有 mic|0| 區塊")
+        raise LabCoreUnavailable("this labCORE has no mic|0| block")
     except LabCoreUnavailable:
         raise
     except Exception as exc:                                # noqa: BLE001
@@ -194,8 +194,8 @@ def set_pair(pair: str) -> dict:
     """
     key = str(pair or DEFAULT_PAIR).strip()
     if key not in PAIRS:
-        raise ValueError("不認得的通道組:%r（可用:%s)"
-                         % (pair, "、".join(PAIRS)))
+        raise ValueError("unknown channel pair %r (use one of: %s)"
+                         % (pair, ", ".join(PAIRS)))
 
     dev, mic = connect()
     want = PAIRS[key]
@@ -203,7 +203,7 @@ def set_pair(pair: str) -> dict:
     # 先問硬體支不支援 200V,不要硬塞。這張卡實測不支援 28V。
     try:
         if not bool(mic.CanPolarizationVoltage(POL_200V)):
-            raise LabCoreUnavailable("這張麥克風卡不支援 200V 極化電壓")
+            raise LabCoreUnavailable("this microphone card has no 200 V polarisation")
     except LabCoreUnavailable:
         raise
     except Exception:                                       # noqa: BLE001
@@ -243,7 +243,7 @@ def condition_issues() -> list:
         dev, mic = connect()
     except LabCoreUnavailable as exc:
         # 不擋量測,但「沒檢查」不能看起來像「檢查過、沒問題」—— 每種原因講一次
-        _warn_once("labCORE 連不上,這段期間沒檢查麥克風供電 / USB 音訊:%s" % exc)
+        _warn_once("labCORE unreachable - microphone power / USB audio not checked meanwhile: %s" % exc)
         return []
     issues = []
     try:
@@ -256,8 +256,8 @@ def condition_issues() -> list:
         if any(b.startswith("usbaudio|") for b in blocks):
             usb = read_usb(dev)
             if usb is not None and not usb["any_device"]:
-                issues.append("接線用到 USB Audio Host,但沒有接任何 USB 音訊裝置 —— "
-                              "量到的是空訊號")
+                issues.append("the wiring uses the USB Audio Host but no USB audio device is connected - "
+                              "it measured silence")
     except Exception:                                       # noqa: BLE001
         return issues
     return issues
@@ -280,6 +280,6 @@ def mismatch(state: dict) -> str:
            and pairs[0 if ch <= 2 else 1] != POL_200V]
     if not bad:
         return ""
-    return ("訊號接在麥克風通道 %s,但那一組的極化電壓是關的 —— "
-            "量測會通過但數據是錯的"
-            % "、".join(str(c) for c in bad))
+    return ("the signal is on microphone channel %s but that pair's polarisation voltage is off - "
+            "the measurement passes but the data is wrong"
+            % ", ".join(str(c) for c in bad))

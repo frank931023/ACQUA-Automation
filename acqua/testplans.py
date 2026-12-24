@@ -147,7 +147,7 @@ class TestPlans:
             data = {"id": plan_id or self._new_id(), "created": now}
 
         data.update({
-            "title": (title or "").strip() or "(未命名)",
+            "title": (title or "").strip() or "(untitled)",
             "description": (description or "").strip(),
             "updated": now,
             "items": items,

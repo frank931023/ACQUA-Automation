@@ -18,8 +18,8 @@
     "use_mmd_settings": true,
     "result_comment": "auto",
     "item_timeout_sec": 900,
-    "unanswered_window_sec": 60,
-    "_note": "use_mmd_settings:true = 用 SMD/MMD 內建的 MFE 設定 ・ result_comment:網頁沒給批次名稱時的預設 ・ item_timeout_sec:單筆量測最長等多久 ・ unanswered_window_sec:量測中 ACQUA 跳出要人處理的視窗(規則是 ask)等幾秒沒人回答就自動收掉(取消 > 關閉 > 確定),那一筆標成有問題、整批繼續;null = 一直等人"
+    "unanswered_window_sec": 15,
+    "_note": "use_mmd_settings:true = 用 SMD/MMD 內建的 MFE 設定 ・ result_comment:網頁沒給批次名稱時的預設 ・ item_timeout_sec:單筆量測最長等多久 ・ unanswered_window_sec:量測中 ACQUA 跳出要人處理的視窗(規則是 ask)等幾秒沒人回答就自動收掉(取消 > 關閉 > 確定),那一筆標成有問題、整批繼續;null = 一直等人。只有一顆按鈕的標準對話框不等,馬上按"
   },
   "setup_controller": {
     "move_timeout_sec": 900,

@@ -105,7 +105,7 @@ def _unexpected_error(exc):
     if isinstance(exc, HTTPException):
         return exc
     ref = uuid.uuid4().hex[:8]
-    state.log("✗ 未預期的錯誤 [%s] %s %s:%s: %s" % (
+    state.log("✗ Unexpected error [%s] %s %s: %s: %s" % (
         ref, request.method, request.path, type(exc).__name__, exc), "error")
     state.log(traceback.format_exc(), "error")
     return jsonify(ok=False, ref=ref,
@@ -136,7 +136,7 @@ class StepRunner:
             self.steps.append({"name": name, "ok": False,
                                "detail": str(exc)[:200]})
             if self._prefix:
-                state.log(f"{self._prefix} {name} 失敗:{exc}", "warn")
+                state.log(f"{self._prefix} {name} failed: {exc}", "warn")
             return False
 
     def note(self, name, detail=""):
@@ -299,9 +299,9 @@ def api_setup_preflight():
     results = local_bad + setup_coord.preflight(ask)
     ok = all(r["ok"] for r in results)
     if results:
-        state.log("開跑前檢查擺位:%d 個,%s" % (
-            len(results), "全部可以" if ok else
-            "%d 個不行" % sum(1 for r in results if not r["ok"])),
+        state.log("Pre-run setup check: %d setup(s), %s" % (
+            len(results), "all OK" if ok else
+            "%d not OK" % sum(1 for r in results if not r["ok"])),
             "info" if ok else "warn")
     return jsonify(ok=ok, kind=bridge.kind, setups=results)
 
@@ -320,8 +320,8 @@ def api_setup_hold():
         return jsonify(ok=False, error=str(exc)), 400
     if not ok:
         return jsonify(ok=False, error="Nothing is waiting for a setup answer"), 409
-    state.log("    → " + ("Retry:再送一次" if action == "retry"
-                           else "Skip:這一段在目前位置量"))
+    state.log("    → " + ("Retry: sending it again" if action == "retry"
+                           else "Skip: this segment is measured at the current position"))
     return jsonify(ok=True)
 
 
@@ -378,8 +378,8 @@ def api_settings_mcc():
     except ValueError as exc:
         return jsonify(ok=False, error=str(exc)), 400
     _rebuild_bridge()
-    state.log("⚙ MCC 位址:%s" % ("http://%s:%d" % (m["host"], m["port"]) if m["host"]
-                                 else "(空的 —— 換擺位改為模擬)"))
+    state.log("⚙ MCC address: %s" % ("http://%s:%d" % (m["host"], m["port"]) if m["host"]
+                                 else "(empty - setup switches are simulated)"))
     return jsonify(ok=True, **_settings_view())
 
 
@@ -416,7 +416,7 @@ def api_settings_setups_add():
         x = mcc_settings.add_setup(str(body.get("name") or ""), body.get("note") or "")
     except ValueError as exc:
         return jsonify(ok=False, error=str(exc)), 400
-    state.log("⚙ 擺位清單加入:%s" % x["name"])
+    state.log("⚙ Setup added: %s" % x["name"])
     return jsonify(ok=True, **_settings_view())
 
 
@@ -426,7 +426,7 @@ def api_settings_setup_one(name):
     if request.method == "DELETE":
         if not mcc_settings.remove_setup(name):
             return jsonify(ok=False, error="Not in the list"), 404
-        state.log("⚙ 擺位清單移除:%s" % name)
+        state.log("⚙ Setup removed: %s" % name)
     else:
         try:
             mcc_settings.set_note(name, (request.get_json(silent=True) or {}).get("note"))
@@ -449,8 +449,8 @@ def api_mcc_report():
         r = mcc_reports.record(request.get_json(silent=True), source=request.remote_addr)
     except ValueError as exc:
         return jsonify(status="error", error=str(exc)), 400
-    state.log("    [MCC 回報] %s → %s%s" % (r["setup_id"], r["state"],
-                                          (":" + r["error"]) if r["error"] else ""),
+    state.log("    [MCC report] %s → %s%s" % (r["setup_id"], r["state"],
+                                          (": " + r["error"]) if r["error"] else ""),
               "warn" if r["state"] in ("error", "aborted") else "info")
     return jsonify(status="success", recorded=True)
 
@@ -550,7 +550,7 @@ def api_restore():
     """
     s = state.snapshot()
     want = prefs.recall(s.get("server"), s.get("database"))
-    r = StepRunner(worker, "[接回]")
+    r = StepRunner(worker, "[restore]")
 
     if not want.get("project"):
         return jsonify(ok=True, restored=False,
@@ -568,16 +568,16 @@ def api_restore():
                            steps=r.steps, state=state.snapshot())
         grp = hit                                # 群組換了名字,專案還在
 
-    if not r.run(f"開啟專案 {proj}", "open_project", group=grp, project=proj):
+    if not r.run(f"Open project {proj}", "open_project", group=grp, project=proj):
         return jsonify(ok=True, restored=False, steps=r.steps,
                        state=state.snapshot())
 
     if want.get("mo"):
-        r.run(f"選定量測物件 {want['mo']}", "select_mo",
+        r.run(f"Select DUT {want['mo']}", "select_mo",
               timeout=120, title=want["mo"], create_if_missing=False)
-    r.run("載入測項", "list_smds", timeout=180, search="")
+    r.run("Load items", "list_smds", timeout=180, search="")
 
-    state.log("[接回] " + ("、".join(r.done) if r.done else "沒有可接回的項目"))
+    state.log("[restore] " + (", ".join(r.done) if r.done else "nothing to restore"))
     return jsonify(ok=True, restored=bool(r.done), steps=r.steps,
                    state=state.snapshot())
 
@@ -619,7 +619,7 @@ def api_select_mo():
     meta.update(body.get("metadata") or {})
     if meta:
         # metadata 寫入失敗不該擋住主流程(worker 也會記下命令失敗的細節)
-        with best_effort("寫量測物件的 metadata"):
+        with best_effort("write the DUT metadata"):
             worker.submit("write_metadata", props=meta).wait(timeout=60)
 
     s = state.snapshot()
@@ -648,7 +648,7 @@ def api_variables_set():
     body = request.get_json(silent=True) or {}
     values = body.get("values") or {}
     if not values:
-        return jsonify(ok=False, error="沒有提供任何變數"), 400
+        return jsonify(ok=False, error="No variables given"), 400
     # 跟開跑前走同一條路:同樣的規則、同樣讀回比對
     return _cmd("apply_dut_props", timeout=180, values=values)
 
@@ -724,8 +724,8 @@ def api_run():
     if want_ctx and cur_ctx and want_ctx != cur_ctx:
         return jsonify(
             ok=False,
-            error=("這批測項是在別的專案/資料庫挑的(%s),"
-                   "目前是 %s。請重新載入測項再勾選。" % (want_ctx, cur_ctx))), 409
+            error=("These items were picked in another project/database (%s), "
+                   "now it is %s. Reload the items and tick them again." % (want_ctx, cur_ctx))), 409
 
     # ⚠️ 前置條件要在這裡擋掉。
     #    worker.submit 是射後不理 —— 不先檢查的話,run_smds 就算第一行
@@ -798,7 +798,7 @@ def api_run():
             return jsonify(ok=False, error="DUT properties could not be written "
                                            "to ACQUA - nothing was run: %s" % exc), 409
     else:
-        state.log("DUT 屬性:這一批沒有指定 —— ACQUA 的變數維持現狀")
+        state.log("DUT properties: none given for this batch - ACQUA keeps its current values")
 
     # ⭐ 照 ACQUA **現在**的變數檢查這一批(實測:逐項送也會評估條件,
     #    擋下來時開對話框停住 —— 見 acqua/condeval.py 的 run_check):
@@ -811,21 +811,21 @@ def api_run():
     except Exception as exc:                                # noqa: BLE001
         return jsonify(ok=False, error="Pre-run check failed: %s" % exc), 409
     for v, titles in sorted((chk.get("missing_settable") or {}).items()):
-        state.log("⚠️ DUT 屬性沒設 %s —— 要用它的 %d 筆不送(例如 %s)"
+        state.log("⚠️ DUT property %s is not set - %d item(s) that need it are not sent (e.g. %s)"
                   % (v, len(titles), titles[0]), "warn")
     for v, titles in sorted((chk.get("missing_measured") or {}).items()):
-        state.log("⚠️ %d 筆的條件要用量測值 %s,ACQUA 現在還沒有 —— 同一批前面的測項"
-                  "沒產生它的話,ACQUA 會開對話框停住(例如 %s)"
+        state.log("⚠️ %d item(s) have conditions on the measured value %s, which ACQUA does not have yet - "
+                  "if no earlier item in this batch produces it, ACQUA will stop with a dialog (e.g. %s)"
                   % (len(titles), v, titles[0]), "warn")
     asked = list(row_ids)                    # 排除之前的順序 —— 切換點要靠它往下移
     excluded = chk.get("excluded") or []
     if excluded:
         gone = {x["row_id"] for x in excluded}
         row_ids = [r for r in row_ids if r not in gone]
-        state.log("這 %d 筆不送(ACQUA 的條件會擋下,或缺它要用的 DUT 屬性):"
+        state.log("%d item(s) not sent (ACQUA's conditions would skip them, or a DUT property they need is missing):"
                   % len(excluded), "warn")
         for x in excluded:
-            state.log("    %s %s —— %s" % (x.get("number") or "", x["title"], x["why"]), "warn")
+            state.log("    %s %s - %s" % (x.get("number") or "", x["title"], x["why"]), "warn")
         if not row_ids:
             return jsonify(ok=False, excluded=excluded, error=(
                 "None of these items is for this DUT - ACQUA's conditions exclude all "
@@ -851,7 +851,7 @@ def api_run():
             continue
         nxt = next((r for r in asked[asked.index(rid):] if r in keep), None)
         if nxt is None:
-            state.log("⚠️ 切換點「%s」後面的測項都被條件排除,不會換" % (
+            state.log("⚠️ Every item after the setup switch '%s' is excluded by conditions - no switch" % (
                 sw.get("setup_name") or sw["setup_id"]), "warn")
             continue
         name = mcc_settings.find(sw["setup_id"])["name"]       # 上面驗過一定在清單裡
@@ -867,8 +867,8 @@ def api_run():
         hw_switches, ignored = hwplan.switch_points(
             [by_id[r] for r in row_ids if r in by_id], hw_map, hw_overview.get("acqua_own"))
         for x in ignored:
-            state.log("⚠️ 資料夾「%s」在 ACQUA 裡自己指定了硬體設定「%s」,ACQUA 會用它 ——"
-                      "計畫要的「%s」不會生效" % (x["path"], x["acqua"], x["wanted"]), "warn")
+            state.log("⚠️ Folder '%s' has its own hardware setting '%s' in ACQUA and ACQUA uses it - "
+                      "the plan's '%s' does not apply" % (x["path"], x["acqua"], x["wanted"]), "warn")
 
     cmd = worker.submit("run_smds", row_ids=row_ids, comment=comment,
                         hardware=hw_switches)
@@ -983,7 +983,7 @@ def api_shutdown():
     def bye():
         import time as _tt
         _tt.sleep(0.4)          # 讓這個回應先送出去
-        with best_effort("收工(停工作執行緒)"):
+        with best_effort("shut down (stop the worker thread)"):
             stop_services()
         os._exit(0)
 
@@ -1031,10 +1031,10 @@ def api_clear_run():
     state.set(running=False, cancel_requested=False, paused=False,
               current=None, progress=None, blocking_window=None)
     if state.runlog:
-        with best_effort("把執行紀錄標成已中止"):
+        with best_effort("mark the run log as cancelled"):
             state.runlog.finish(canceled=True)
-    state.log("已清除本服務的執行紀錄"
-              + ("(原本卡在執行中,但工作執行緒其實是閒的)" if stale else ""), "warn")
+    state.log("Cleared this service's run state"
+              + (" (it said running, but the worker thread was idle)" if stale else ""), "warn")
     return jsonify(ok=True, was_stale=stale, state=state.snapshot())
 
 
@@ -1078,7 +1078,7 @@ def api_blocking():
     body = request.get_json(silent=True) or {}
     hwnd, action = body.get("hwnd"), body.get("action")
     if not hwnd or not action:
-        return jsonify(ok=False, error="需要 hwnd 與 action"), 400
+        return jsonify(ok=False, error="hwnd and action are required"), 400
 
     # ⚠️ 不能走 _cmd()/命令佇列 —— run_smds 正阻塞著工作執行緒,
     #    排進去的命令要等整批跑完才會被處理。而阻塞視窗只在量測進行中
@@ -1131,7 +1131,7 @@ def api_plans():
         source=source_of(s),
         manual_excluded=body.get("manual_excluded") or [],
     )
-    state.log(f"已儲存測試計畫「{d['title']}」({d['count']} 項)")
+    state.log(f"Saved the plan '{d['title']}' ({d['count']} items)")
     return jsonify(ok=True, plan=d, plans=plans.list())
 
 
@@ -1177,9 +1177,9 @@ def api_plan_switches(plan_id):
         d = plans.set_switches(plan_id, body.get("switches") or [])
     except ValueError as exc:
         return jsonify(ok=False, error=str(exc)), 400
-    state.log("計畫「%s」的切換點:%s" % (
-        d.get("title"), "、".join("第 %d 筆 → %s" % (x["index"] + 1, x["name"])
-                                 for x in switches_of(d.get("items"))) or "(無)"))
+    state.log("Setup switches of the plan '%s': %s" % (
+        d.get("title"), ", ".join("item %d → %s" % (x["index"] + 1, x["name"])
+                                  for x in switches_of(d.get("items"))) or "(none)"))
     return jsonify(ok=True, plan=d, plans=plans.list())
 
 
@@ -1194,9 +1194,9 @@ def api_plan_hardware(plan_id):
         d = plans.set_hardware(plan_id, clean(body.get("hardware")))
     except ValueError as exc:
         return jsonify(ok=False, error=str(exc)), 400
-    state.log("計畫「%s」的硬體設定:%s" % (
-        d.get("title"), "、".join("%s → %s" % (p.split(" / ")[-1], n)
-                                 for p, n in (d.get("hardware") or {}).items()) or "(不切)"))
+    state.log("Hardware settings of the plan '%s': %s" % (
+        d.get("title"), ", ".join("%s → %s" % (p.split(" / ")[-1], n)
+                                  for p, n in (d.get("hardware") or {}).items()) or "(no switch)"))
     return jsonify(ok=True, plan=d, plans=plans.list())
 
 
@@ -1250,7 +1250,7 @@ def api_plan_dut(plan_id):
                                                project_id=pid))
         files: dict = {}
         # 讀不到函式庫只少了「自己畫視窗的腳本寫了什麼」,表單其餘照常(跟後端一致)
-        with best_effort("讀專案的函式庫(HSL)"):
+        with best_effort("read the project library (HSL)"):
             for z in cat.project_libraries(project_title=src.get("project"), project_id=pid):
                 files.update(library_files(z.get("blob")))
         rep = plan_dut_report(rows, plan.get("items") or [], variables, scripts,
@@ -1365,17 +1365,17 @@ def api_plan_prepare(plan_id):
     srv = src.get("server") or cfg.get("server", "")
     if db and (srv, db) != (now.get("server"), now.get("database")):
         where = db if srv == now.get("server") else f"{srv} / {db}"
-        if not r.run(f"切換到 {where}", "connect",
+        if not r.run(f"Switch to {where}", "connect",
                      server=srv, database=db,
                      win_auth=bool(cfg.get("use_windows_auth", True)),
                      username=cfg.get("username", ""),
                      password=cfg.get("password", "")):
             return r.bail()
-        r.run("讀取專案清單", "refresh_groups", timeout=120)
+        r.run("Read the project list", "refresh_groups", timeout=120)
 
     proj = src.get("project")
     if proj and proj != state.snapshot().get("open_project"):
-        if not r.run(f"開啟專案 {proj}", "open_project",
+        if not r.run(f"Open project {proj}", "open_project",
                      group=src.get("group") or "", project=proj):
             return r.bail()
 
@@ -1383,11 +1383,11 @@ def api_plan_prepare(plan_id):
     # AddMeasurementObject 實測回 -1 不動作,詳見 /api/plans/<id>/mos。
     mo = mo_override or src.get("measurement_object")
     if mo and mo != state.snapshot().get("measurement_object"):
-        if not r.run(f"選定量測物件 {mo}", "select_mo", timeout=120,
+        if not r.run(f"Select DUT {mo}", "select_mo", timeout=120,
                      title=mo, create_if_missing=False):
             return r.bail()
 
-    if not r.run("載入測項", "list_smds", search=""):
+    if not r.run("Load items", "list_smds", search=""):
         return r.bail()
 
     # 麥克風供電。ACQUA 會自己切接線,但不碰供電 —— 接線跳到沒供電的
@@ -1395,7 +1395,7 @@ def api_plan_prepare(plan_id):
     # 而且要在跑之前。沒指定就不動,維持現況。
     mic_pair = str(body.get("mic_power") or "").strip()
     if mic_pair:
-        r.run("麥克風供電切到 %s" % MIC_PAIR_LABELS.get(mic_pair, mic_pair),
+        r.run("Microphone power %s" % MIC_PAIR_LABELS.get(mic_pair, mic_pair),
               "set_mic_power", timeout=60, pair=mic_pair)
 
     try:
@@ -1409,15 +1409,15 @@ def api_plan_prepare(plan_id):
                       and src.get("ctx") == state.snapshot().get("ctx"))
         ).wait(timeout=180)
     except Exception as exc:                                # noqa: BLE001
-        r.fail("對應測項", exc)
+        r.fail("Match items", exc)
         return r.bail()
 
     detail = "%d / %d" % (len(rep["resolved"]), len(plan.get("items") or []))
     if rep.get("tree_changed"):
-        detail += " ・ ⚠️ 專案樹已變動"
+        detail += " · ⚠️ the project tree changed"
     elif rep.get("needs_review"):
-        detail += " ・ %d 項要確認" % rep["needs_review"]
-    r.note("對應測項", detail)
+        detail += " · %d to check" % rep["needs_review"]
+    r.note("Match items", detail)
 
     # 切換點對回這一輪的 row_id。掛著切換點的那一筆對不上時,往下移到
     # 下一筆對得上的(不然後面整段會在錯的位置量),並講出來。
@@ -1425,8 +1425,8 @@ def api_plan_prepare(plan_id):
     switches = [{"row_id": rid, "setup_id": v["id"], "setup_name": v["name"]}
                 for rid, v in by_row.items()]
     if switches or notes:
-        r.note("擺位切換點", "%d 個" % len(switches)
-               + ("" if not notes else " ・ ⚠️ " + ";".join(notes)))
+        r.note("Setup switches", "%d" % len(switches)
+               + ("" if not notes else " · ⚠️ " + "; ".join(notes)))
     for n in notes:
         state.log("⚠️ " + n, "warn")
     return jsonify(ok=True, steps=r.steps, plan=plan, resolution=rep,
@@ -1569,7 +1569,7 @@ def api_report_save():
         return jsonify(ok=False, error=f"Save failed: {exc}"), 400
 
     prefs.set_report_dir(os.path.dirname(dst))
-    state.log(f"報告已存到 {dst}")
+    state.log(f"Report saved to {dst}")
     return jsonify(ok=True, path=dst, size=os.path.getsize(dst),
                    setup_note=_write_setup_warning_note(dst))
 
@@ -1585,15 +1585,15 @@ def _write_setup_warning_note(report_path):
     rows = state.snapshot().get("setup_not_applied") or []
     if not rows:
         return None
-    note = os.path.splitext(report_path)[0] + ".擺位警告.txt"
+    note = os.path.splitext(report_path)[0] + ".setup-warnings.txt"
     lines = [
-        "⚠️ 這份報告有 %d 筆測項沒有套用到指定的擺位。" % len(rows),
-        "這些結果是在**當下的機構位置**量到的,數據可能是錯的。",
+        "⚠️ %d item(s) in this report did not get the setup they asked for." % len(rows),
+        "Those results were measured wherever the rig happened to be - the data may be wrong.",
         "",
-        "報告:%s" % os.path.basename(report_path),
-        "產生時間:%s" % time.strftime("%Y-%m-%d %H:%M:%S"),
+        "Report: %s" % os.path.basename(report_path),
+        "Written: %s" % time.strftime("%Y-%m-%d %H:%M:%S"),
         "",
-        "row_id\t指定擺位\t原因\t測項",
+        "row_id\twanted setup\treason\titem",
     ]
     lines += ["%s\t%s\t%s\t%s" % (w.get("row_id"), w.get("wanted", ""),
                                  w.get("reason", ""), w.get("title", ""))
@@ -1602,9 +1602,9 @@ def _write_setup_warning_note(report_path):
         with open(note, "w", encoding="utf-8-sig") as fh:
             fh.write("\n".join(lines) + "\n")
     except OSError as exc:
-        state.log("擺位警告清單寫不出來:%s" % exc, "warn")
+        state.log("Could not write the setup warning list: %s" % exc, "warn")
         return None
-    state.log("⚠️ 報告旁邊附了擺位警告清單:%s" % os.path.basename(note), "warn")
+    state.log("⚠️ A setup warning list was written next to the report: %s" % os.path.basename(note), "warn")
     return os.path.basename(note)
 
 
@@ -1748,9 +1748,9 @@ def main():
     ap.add_argument("--backend", choices=["mock", "com"])
     ap.add_argument("--port", type=int)
     ap.add_argument("--idle-exit", type=int, default=None, metavar="SEC",
-                    help="沒人用且沒在跑超過這麼多秒就自動退出(0 = 不退出)")
+                    help="exit after this many idle seconds with nothing running (0 = never)")
     ap.add_argument("--open", action="store_true",
-                    help="伺服器起來之後自動開瀏覽器")
+                    help="open the browser once the server is up")
     args = ap.parse_args()
 
     cfg = env_settings.load_config(BASE_DIR, args.config)

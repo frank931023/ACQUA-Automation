@@ -7,7 +7,8 @@
 {% include '_ui.html' %}
 <style>
   /* ── 這一頁特有 ── */
-  .work { grid-template-columns:minmax(280px,1fr) 1.35fr; }
+  /* minmax(0, …):欄寬不被內容最小寬度撐開(長的擺位名稱、標題不會把右欄推出畫面) */
+  .work { grid-template-columns:minmax(280px,1fr) minmax(0,1.35fr); }
   @media (max-width:1000px) { .work { grid-template-columns:1fr; } }
 
   /* ── 計畫庫 ── */
@@ -49,8 +50,11 @@
   .stepwrap.over-top { box-shadow:0 -2px 0 0 var(--brand) inset; }
   .stepwrap.over-bottom { box-shadow:0 2px 0 0 var(--brand) inset; }
   /* 前後兩步的資料庫不同 —— 中間會自己切,先標出來 */
-  .between { display:flex; gap:10px; align-items:center; padding:5px 13px 5px 46px;
-             font-size:11px; color:var(--faint); }
+  /* 一般的換行文字(不是 flex):flex 會把說明文字和每個擺位名稱拆成各自的欄,
+     名稱一長,說明被擠成一字一行、整列撐出橫向捲軸。名稱本身太長也照樣折行。 */
+  #seq { min-width:0; overflow-x:hidden; }
+  .between { display:block; padding:5px 13px 5px 46px; line-height:1.6;
+             font-size:11px; color:var(--faint); overflow-wrap:anywhere; min-width:0; }
   .between .sw { color:var(--brand); }
 
   .ov { position:fixed; inset:0; background:#0006; backdrop-filter:blur(2px);
@@ -59,6 +63,15 @@
   .bx { background:var(--panel); border-radius:14px; padding:24px 28px;
         width:min(560px,94vw); box-shadow:0 16px 50px #0003; }
   .bx h3 { margin:0 0 8px; font-size:16px; }
+  /* 計畫細節的名稱 / 說明 + 小鉛筆 */
+  .dthead { display:flex; align-items:flex-start; gap:4px; min-width:0; }
+  .dthead h3, .dthead .hint { min-width:0; overflow-wrap:anywhere; }
+  .pen { padding:0 6px; font-size:13px; line-height:22px; flex:none; }
+  #dt-desc:empty::before { content:'No description'; font-style:italic; }
+  .dtl { display:block; font-size:11px; color:var(--muted); margin:8px 0 3px; }
+  #dt-editbox input, #dt-editbox textarea { width:100%; box-sizing:border-box; }
+  #dt-editbox textarea { resize:vertical; font:inherit; }
+  .dtrow { display:flex; align-items:center; gap:8px; margin-top:8px; }
   .bx label { display:block; font-size:12px; color:var(--muted); margin-top:12px; }
   .bx label input { display:block; width:100%; margin-top:4px; }
   .big { font-size:34px; font-weight:600; font-variant-numeric:tabular-nums; margin:10px 0 2px; }
@@ -266,9 +279,25 @@
 <!-- 計畫細節:這個計畫會跑哪些測項 -->
 <div class="ov" id="detov">
   <div class="bx" style="width:min(760px,94vw)">
-    <h3 id="dt-title">Plan</h3>
-    <div class="hint" id="dt-meta" style="margin:0"></div>
-    <div class="hint" id="dt-desc" style="margin:6px 0 0"></div>
+    <!-- 名稱與說明可以直接改(✎)。測項、來源不在這裡動 —— 那些要重新挑才有意義 -->
+    <div id="dt-show">
+      <div class="dthead"><h3 id="dt-title">Plan</h3>
+        <button class="ghost pen" id="dt-edit" title="Edit the name and description">✎</button></div>
+      <div class="hint" id="dt-meta" style="margin:0"></div>
+      <div class="dthead"><div class="hint" id="dt-desc" style="margin:6px 0 0"></div>
+        <button class="ghost pen" id="dt-edit2" title="Edit the name and description">✎</button></div>
+    </div>
+    <div id="dt-editbox" style="display:none">
+      <label class="dtl">Name</label>
+      <input type="text" id="dt-in-title" maxlength="200" spellcheck="false">
+      <label class="dtl">Description</label>
+      <textarea id="dt-in-desc" rows="2" maxlength="2000"></textarea>
+      <div class="dtrow">
+        <button class="primary" id="dt-save">Save</button>
+        <button id="dt-cancel">Cancel</button>
+        <span class="hint" id="dt-editmsg" style="margin:0"></span>
+      </div>
+    </div>
     <div class="hint" id="dt-when" style="margin:6px 0 0"></div>
 
     <!-- DUT 屬性不在這裡改:存計畫時就帶著(測試頁在精靈測項上按「…」填),卡片上看得到。
@@ -364,8 +393,9 @@
         &ldquo;setup not applied&rdquo;. Stop ends the sequence.</div>
     </div>
     <div class="blk" id="r-blk" style="display:none">
-      <div class="h">ACQUA is waiting for you</div>
+      <div class="h">ACQUA is asking</div>
       <div id="blk-t"></div>
+      <div class="hint" id="blk-w" style="margin:4px 0 0"></div>
       <div class="bs" id="blk-b"></div>
     </div>
     <div class="log" id="r-log"></div>
@@ -658,6 +688,7 @@ async function openDetail(id) {
   const p = byId(id); if (!p) return;
   detailId = id;
   const s = p.source || {};
+  editHead(false);
   $('#dt-title').textContent = p.title;
   $('#dt-meta').textContent =
     [s.database, s.project, s.measurement_object].filter(Boolean).join(' / ');
@@ -685,6 +716,46 @@ async function openDetail(id) {
   $('#dt-title').textContent = `${p.title} (${dtItems.length} items)`;
   Promise.all([loadSetups(), loadHwInfo()]).then(renderDetailItems);
 }
+
+// ── 改計畫的名稱 / 說明(✎)────────────────────
+/** 切換「顯示 / 編輯」。編輯時把目前的值填進欄位。 */
+function editHead(on) {
+  $('#dt-show').style.display = on ? 'none' : '';
+  $('#dt-editbox').style.display = on ? '' : 'none';
+  $('#dt-editmsg').textContent = '';
+  if (!on) return;
+  const p = byId(detailId) || {};
+  $('#dt-in-title').value = p.title || '';
+  $('#dt-in-desc').value = p.description || '';
+  $('#dt-in-title').focus();
+}
+$('#dt-edit').onclick = () => editHead(true);
+$('#dt-edit2').onclick = () => editHead(true);
+$('#dt-cancel').onclick = () => editHead(false);
+
+async function saveHead() {
+  const title = $('#dt-in-title').value.trim();
+  if (!title) { $('#dt-editmsg').textContent = 'The name cannot be empty'; return; }
+  const id = detailId;
+  const r = await post('/acqua/api/plans/' + encodeURIComponent(id),
+                       {title, description: $('#dt-in-desc').value.trim()});
+  if (!r.ok) { $('#dt-editmsg').textContent = r.error || 'Save failed'; return; }
+  plans = r.plans || plans;
+  render();                                   // 卡片與序列裡的名稱跟著變
+  if (detailId !== id) return;
+  editHead(false);
+  const p = r.plan;
+  $('#dt-title').textContent = `${p.title} (${(p.items || []).length} items)`;
+  $('#dt-desc').textContent = p.description || '';
+  $('#dt-when').textContent = `Created ${(p.created || '').replace('T', ' ')}`
+    + ` · updated ${(p.updated || '').replace('T', ' ')}`;
+  log(`Renamed the plan: ${p.title}`);
+}
+$('#dt-save').onclick = saveHead;
+$('#dt-in-title').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') saveHead();
+  if (e.key === 'Escape') { e.stopPropagation(); editHead(false); }
+});
 
 // ── 計畫卡片上的小標籤 ───────────────────────────
 function planTags(p, inSeq) {
@@ -1173,26 +1244,38 @@ function paintBlocking(b) {
     return;
   }
   box.style.display = '';
-  $('#blk-t').textContent = `[${b.cls}] ${b.title}`;
-  if (b.hwnd === lastBlk) return;
-  lastBlk = b.hwnd;
-  // 只在「新的」視窗出現時叫一次,不要每次輪詢都嗶
-  NOTIFY.attention('ACQUA needs input',
-                   `${b.title}
-${(b.buttons || []).join(' / ') || 'This window needs an answer'}`);
-  const bs = $('#blk-b');
-  bs.innerHTML = '';
-  for (const label of (b.buttons || [])) {
-    const el = document.createElement('button');
-    el.textContent = label;
-    el.onclick = () => answerBlk(b.hwnd, 'click:' + label);
-    bs.appendChild(el);
+  // 按鈕:{label: ACQUA 的原文(拿來按), text: 英文(顯示)};舊格式是純字串
+  const buttons = (b.buttons || []).map(x => typeof x === 'string' ? {label: x, text: x} : x);
+  if (b.hwnd !== lastBlk) {
+    lastBlk = b.hwnd;
+    // 倒數從「這個視窗第一次出現在畫面上」算(伺服器的時鐘可能跟這台不同)
+    blkDeadline = b.closes_in == null ? null : Date.now() + b.closes_in * 1000;
+    // 只在「新的」視窗出現時叫一次,不要每次輪詢都嗶
+    NOTIFY.attention('ACQUA is asking',
+                     `${b.title}\n${buttons.map(x => x.text).join(' / ') || 'This window needs an answer'}`);
+    const bs = $('#blk-b');
+    bs.innerHTML = '';
+    for (const x of buttons) {
+      const el = document.createElement('button');
+      el.textContent = x.text;
+      el.onclick = () => answerBlk(b.hwnd, 'click:' + x.label);
+      bs.appendChild(el);
+    }
+    const c = document.createElement('button');
+    c.textContent = 'Close the window';
+    c.onclick = () => answerBlk(b.hwnd, 'close');
+    bs.appendChild(c);
   }
-  const c = document.createElement('button');
-  c.textContent = 'Close the window';
-  c.onclick = () => answerBlk(b.hwnd, 'close');
-  bs.appendChild(c);
+  const msg = (b.message || '').split('\n').map(s => s.trim()).filter(Boolean).join(' · ');
+  const left = blkDeadline == null ? null : Math.max(0, Math.ceil((blkDeadline - Date.now()) / 1000));
+  $('#blk-t').textContent = `${b.title}${msg ? ' — ' + msg : ''}`;
+  // 跟自動收掉不衝突:講清楚「不回答也沒關係,幾秒後會自己按哪顆」
+  $('#blk-w').textContent = left == null
+    ? 'Waiting for an answer. This item is flagged either way.'
+    : `Answer here, or it presses ${b.dismiss_with} by itself in ${left} s. `
+      + 'This item is flagged either way.';
 }
+let blkDeadline = null;
 async function answerBlk(hwnd, action) {
   await fetch('/acqua/api/blocking', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -1297,7 +1380,7 @@ async function runSeq() {
       const p = byId(st.id);
       if (!p) { log(`Step ${i + 1}: plan was deleted, skipping`); continue; }
 
-      miniPhase = {active: true, title: `序列 ${i + 1}/${seq.length}`,
+      miniPhase = {active: true, title: `Plan ${i + 1}/${seq.length}`,
                    index: i + 1, total: seq.length,
                    percent: Math.round(i / seq.length * 100),
                    detail: p.title};

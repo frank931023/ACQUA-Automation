@@ -48,10 +48,10 @@ def test_excluded_items_are_not_sent_and_the_switch_moves_to_the_next_one(
     assert code == 200 and b["queued"] == 3 and len(b["excluded"]) == 1
     wait_idle(appmod)
     out = logs_since(appmod, seq)
-    assert any("DUT 屬性沒設 DUT_a" in t for t in out)
-    assert any("要用量測值 Lvl_b" in t for t in out)
-    assert any("這 1 筆不送" in t for t in out)
-    assert any("擺位:這一批有 1 個切換點(Br_A)" in t for t in out)   # 照清單的寫法
+    assert any("DUT property DUT_a is not set" in t for t in out)
+    assert any("conditions on the measured value Lvl_b" in t for t in out)
+    assert any("1 item(s) not sent" in t for t in out)
+    assert any("Setup: 1 switch(es) in this batch (Br_A)" in t for t in out)   # 照清單的寫法
 
 
 def test_switch_with_every_following_item_excluded_is_dropped_with_a_warning(
@@ -65,7 +65,7 @@ def test_switch_with_every_following_item_excluded_is_dropped_with_a_warning(
                   switches=[{"row_id": ids[1], "setup_id": "Br_A", "setup_name": "Br_A"}])
     assert code == 200
     wait_idle(appmod)
-    assert any("切換點「Br_A」後面的測項都被條件排除" in t for t in logs_since(appmod, seq))
+    assert any("Every item after the setup switch 'Br_A' is excluded" in t for t in logs_since(appmod, seq))
 
 
 def test_nothing_left_after_exclusion_refuses_the_run(appmod, client, monkeypatch):
@@ -126,7 +126,7 @@ def test_folder_that_acqua_sets_itself_is_reported_not_switched(appmod, client, 
                   hardware={auto[0]["path"]: name})
     assert code == 200
     wait_idle(appmod)
-    assert any("自己指定了硬體設定「ACQUA's own」" in t for t in logs_since(appmod, seq))
+    assert any("has its own hardware setting 'ACQUA's own'" in t for t in logs_since(appmod, seq))
 
 
 # ── 工作執行緒不在 / 壞掉 ──────────────────────────────────────
@@ -389,7 +389,7 @@ def test_setup_warning_note_next_to_the_report(appmod, tmp_path, monkeypatch):
     try:
         name = appmod._write_setup_warning_note(report)
         text = (tmp_path / name).read_text(encoding="utf-8-sig")
-        assert "1 筆測項沒有套用到指定的擺位" in text and "MCC down" in text
+        assert "1 item(s) in this report did not get the setup" in text and "MCC down" in text
         assert appmod._write_setup_warning_note(str(tmp_path / "no-dir" / "r.doc")) is None
     finally:
         appmod.state.set(setup_not_applied=[])
@@ -569,10 +569,10 @@ def _prepare(client, plan_id, **body):
 
 
 @pytest.mark.parametrize("method, step", [
-    ("connect", "切換到 MOCK_Demo"),
-    ("open_project", "開啟專案 " + PROJECT),
-    ("list_smds", "載入測項"),
-    ("resolve_items", "對應測項"),
+    ("connect", "Switch to MOCK_Demo"),
+    ("open_project", "Open project " + PROJECT),
+    ("list_smds", "Load items"),
+    ("resolve_items", "Match items"),
 ])
 def test_prepare_stops_at_the_failing_step(appmod, client, monkeypatch, method, step):
     s, p = _plan(client)
@@ -590,11 +590,11 @@ def test_prepare_stops_at_the_failing_step(appmod, client, monkeypatch, method, 
 def test_prepare_with_an_unknown_dut_stops_before_loading(appmod, client):
     s, p = _plan(client)
     code, b = _prepare(client, p["id"], measurement_object="No such DUT")
-    assert b["ok"] is False and b["steps"][-1]["name"] == "選定量測物件 No such DUT"
+    assert b["ok"] is False and b["steps"][-1]["name"] == "Select DUT No such DUT"
 
 
 @pytest.mark.parametrize("flag, words", [
-    ({"tree_changed": True}, "專案樹已變動"), ({"needs_review": 2}, "2 項要確認")])
+    ({"tree_changed": True}, "the project tree changed"), ({"needs_review": 2}, "2 to check")])
 def test_prepare_says_when_the_tree_changed_or_items_need_review(appmod, client, monkeypatch,
                                                                  flag, words):
     s, p = _plan(client)
@@ -709,7 +709,7 @@ def test_preflight_with_no_switches_logs_nothing(appmod, client):
     seq = appmod.state.snapshot()["seq"]
     b = call(client, "POST", "/acqua/api/setup-preflight", {"plan_ids": [p["id"]]})[1]
     assert b["ok"] and b["setups"] == []
-    assert not any("開跑前檢查擺位" in t for t in logs_since(appmod, seq))
+    assert not any("Pre-run setup check" in t for t in logs_since(appmod, seq))
 
 
 def test_routes_that_tolerate_a_missing_run_log(appmod, client, monkeypatch):
@@ -727,7 +727,7 @@ def test_restore_without_a_remembered_dut_and_failed_open_is_not_remembered(appm
                         lambda srv, db: {"group": GROUP, "project": PROJECT})   # 沒記 DUT
     b = call(client, "POST", "/acqua/api/restore")[1]
     monkeypatch.setattr(appmod.prefs, "recall", real_recall)
-    assert b["restored"] and [st["name"] for st in b["steps"]][-1] == "載入測項"
+    assert b["restored"] and [st["name"] for st in b["steps"]][-1] == "Load items"
     s = appmod.state.snapshot()
     before = appmod.prefs.recall(s["server"], s["database"])
     assert call(client, "POST", "/acqua/api/open-project",

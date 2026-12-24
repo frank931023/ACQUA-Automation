@@ -228,8 +228,8 @@ check("計畫不再帶擺位", "def new_setup(" not in tp and 'd.pop("setup", No
 check("舊格式計畫會被補成新格式", "def _migrate(d: dict)" in tp)
 check("存計畫時帶路徑(跨庫才對得回來)", "path: s.path" in idx)
 check("prepare 會切庫 / 開專案 / 選 MO / 載入 / 對應",
-      all(k in ap for k in ('切換到 {where}', '開啟專案 {proj}',
-                            '選定量測物件 {mo}', '"載入測項"', '"resolve_items"')))
+      all(k in ap for k in ('Switch to {where}', 'Open project {proj}',
+                            'Select DUT {mo}', '"Load items"', '"resolve_items"')))
 check("序列頁沒有每個計畫配擺位的編輯", 'id="setupov"' not in pl2
       and 'id="nosetupov"' not in pl2)
 check("序列頁會標出要切換資料庫", "switch to ${esc(s.database)}" in pl2)

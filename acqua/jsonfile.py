@@ -36,7 +36,7 @@ def read(path: str, default=None):
     except FileNotFoundError:
         return default
     except (OSError, ValueError) as exc:
-        log.warning("讀不了 %s(%s)—— 當成沒有這個檔", path, exc)
+        log.warning("cannot read %s (%s) - treating it as missing", path, exc)
         return default
 
 

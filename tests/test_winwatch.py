@@ -264,7 +264,7 @@ def _unanswered(monkeypatch, buttons, click_ok=True, grace=0.0):
 
 
 @pytest.mark.parametrize("buttons, want", [
-    (["&确定"], "确定"),                         # 只有一顆:「知道了」
+    (["&确定", "Help"], "确定"),                 # 沒有取消 / 關閉:「知道了」
     (["Ignore", "Cancel"], "Cancel"),           # 有取消就取消,不默許有問題的設定
     (["Range", "確定", "取消", "套用(A)"], "取消"),  # Diagram 這種設定框:不改任何東西
 ])
@@ -285,16 +285,18 @@ def test_unanswered_window_without_a_usable_button_is_closed(monkeypatch):
 
 
 def test_button_that_cannot_be_pressed_falls_back_to_close(monkeypatch):
-    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK"], click_ok=False)
+    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK", "Help"], click_ok=False)
     ww._scan()
     assert pressed == ["OK"] and len(closed) == 1 and gave[0]["pressed"] == ""
 
 
 def test_window_is_not_dismissed_inside_the_grace_period(monkeypatch):
-    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK"], grace=3600)
+    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK", "Help"], grace=3600)
     ww._scan()
     ww._scan()
     assert 40 in ww.pending and not pressed and not gave
+    # 畫面倒數用:幾秒後自己收、會按哪顆
+    assert ww.pending[40]["grace"] == 3600 and ww.pending[40]["dismiss_with"] == "OK"
 
 
 def test_window_that_stays_open_after_being_dismissed_is_asked_again(monkeypatch):
@@ -307,7 +309,7 @@ def test_window_that_stays_open_after_being_dismissed_is_asked_again(monkeypatch
 
 
 def test_without_a_grace_period_it_waits_for_a_human_forever(monkeypatch):
-    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK"], grace=None)
+    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK", "Help"], grace=None)
     ww.ask_grace = None
     ww._scan()
     ww.pending[40]["since"] -= 10 ** 6
@@ -316,14 +318,14 @@ def test_without_a_grace_period_it_waits_for_a_human_forever(monkeypatch):
 
 
 def test_dry_run_dismisses_nothing_but_still_reports(monkeypatch):
-    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK"])
+    ww, pressed, closed, gave = _unanswered(monkeypatch, ["OK", "Help"])
     ww.dry_run = True
     ww._scan()
     assert not pressed and not closed and gave[0]["pressed"] == "OK"
 
 
 def test_a_broken_give_up_callback_does_not_stop_the_watcher(monkeypatch):
-    ww, pressed, _closed, _gave = _unanswered(monkeypatch, ["OK"])
+    ww, pressed, _closed, _gave = _unanswered(monkeypatch, ["OK", "Help"])
 
     def boom(_info):
         raise RuntimeError("callback broke")
@@ -331,3 +333,100 @@ def test_a_broken_give_up_callback_does_not_stop_the_watcher(monkeypatch):
     ww.on_give_up = boom
     ww._scan()                                  # 不丟例外
     assert pressed == ["OK"] and not ww.pending
+
+
+# ── 只有一顆按鈕:沒得選,馬上按(2026-12-24)──────────────────────
+def _one_button(monkeypatch, icon="", click_ok=True, cls="#32770"):
+    win = {"hwnd": 50, "pid": 1, "cls": cls, "title": "警告"}
+    monkeypatch.setattr(w, "list_windows", lambda _p=None: [dict(win)])
+    monkeypatch.setattr(w, "dialog_buttons", lambda _h: ["确定"])
+    monkeypatch.setattr(w, "dialog_message", lambda _h: "Delay < 0, can't compensate delay.")
+    monkeypatch.setattr(w, "dialog_icon", lambda _h: icon)
+    pressed, notices, changes, logged = [], [], [], []
+    monkeypatch.setattr(w, "click_button", lambda _h, t: pressed.append(t) or click_ok)
+    ww = w.WindowWatcher(restrict_to_acqua=False, ask_grace=15, on_notice=notices.append,
+                         on_change=changes.append, log=lambda m, lv="info": logged.append((lv, m)))
+    return ww, pressed, notices, changes, logged
+
+
+@pytest.mark.parametrize("icon, level", [("warning", "warn"), ("info", "info"), ("", "warn")])
+def test_one_button_dialog_is_pressed_at_once_and_reported(monkeypatch, icon, level):
+    # 一晚跳二十幾次「Delay < 0」,每次等滿寬限才收 —— 只有「确定」可按,沒有要等的
+    ww, pressed, notices, changes, logged = _one_button(monkeypatch, icon)
+    ww._scan()
+    assert pressed == ["确定"] and not ww.pending and not ww.asked and not changes
+    assert notices[0]["icon"] == icon and notices[0]["pressed"] == "确定"
+    line = next(m for lv, m in logged if "only one button" in m)
+    assert "'Warning'" in line and "'OK'" in line and "Delay < 0" in line   # 英文
+    assert next(lv for lv, m in logged if "only one button" in m) == level
+    ww._scan()                                  # 同一個還開著:不重複按
+    assert pressed == ["确定"]
+
+
+def test_one_button_dialog_that_cannot_be_pressed_is_asked_instead(monkeypatch):
+    ww, pressed, notices, changes, _ = _one_button(monkeypatch, click_ok=False)
+    ww._scan()
+    assert pressed == ["确定"] and 50 in ww.pending and not notices
+    assert changes and changes[-1][0]["dismiss_with"] == "确定"
+
+
+def test_one_button_rule_is_only_for_standard_dialogs(monkeypatch):
+    # Delphi 表單一顆按鈕可能還有輸入欄 —— 照一般的問人流程(有寬限)
+    ww, pressed, notices, _changes, _ = _one_button(monkeypatch, cls="TfrmSomething")
+    ww._scan()
+    assert not pressed and 50 in ww.pending and not notices
+
+
+def test_one_button_dry_run_and_a_broken_notice_callback(monkeypatch):
+    ww, pressed, notices, _changes, _ = _one_button(monkeypatch)
+    ww.dry_run = True
+
+    def boom(_info):
+        raise RuntimeError("callback broke")
+
+    ww.on_notice = boom
+    ww._scan()                                  # 不丟例外
+    assert not pressed and len(ww.noticed) == 1
+
+
+def test_standard_words_are_shown_in_english():
+    assert w.english("确定") == "OK" and w.english("&取消") == "Cancel"
+    assert w.english("错误") == "Error" and w.english("警告") == "Warning"
+    assert w.english("Saved Delays") == "Saved Delays" and w.english(None) == ""
+
+
+# ── 圖示:ⓘ 是通知,⚠ / ✖ 是出事了 ──────────────────────────────
+needs_win32 = pytest.mark.skipif(not w._WIN32, reason="needs pywin32")
+
+
+def _icon_dialog(monkeypatch, hicon, style=0x3):
+    monkeypatch.setattr(w, "dialog_controls", lambda _h: [
+        {"hwnd": 1, "cls": "Button", "text": "OK"}, {"hwnd": 2, "cls": "Static", "text": ""}])
+    monkeypatch.setattr(w.win32gui, "GetWindowLong", lambda _h, _i: style)
+    monkeypatch.setattr(w.win32gui, "SendMessageTimeout", lambda *_a: (1, hicon))
+
+
+@needs_win32
+@pytest.mark.parametrize("kind", ["info", "warning", "error", "question"])
+def test_message_box_icons_are_told_apart(monkeypatch, kind):
+    # 參考圖示從 imageres.dll 讀(2026-12-24 本機對真的 MessageBoxW 逐一比對過)
+    import win32api
+    import win32con
+    import win32gui
+    lib = win32api.LoadLibraryEx("imageres.dll", 0, 0x2)
+    hicon = win32gui.LoadImage(lib, w._ICON_RES[kind], win32con.IMAGE_ICON, 32, 32, 0)
+    _icon_dialog(monkeypatch, hicon)
+    assert w.dialog_icon(0) == kind
+
+
+@needs_win32
+def test_unknown_or_missing_icons_count_as_not_a_notice(monkeypatch):
+    import win32gui
+    _icon_dialog(monkeypatch, win32gui.LoadIcon(0, 32512))      # IDI_APPLICATION:不是訊息框圖示
+    assert w.dialog_icon(0) == ""
+    _icon_dialog(monkeypatch, 0)                                # 沒有圖示
+    assert w.dialog_icon(0) == ""
+    _icon_dialog(monkeypatch, 123, style=0x0)                   # 不是 SS_ICON 的 Static
+    assert w.dialog_icon(0) == ""
+    _icon_dialog(monkeypatch, 987654)                           # 無效的 handle
+    assert w.dialog_icon(0) == ""

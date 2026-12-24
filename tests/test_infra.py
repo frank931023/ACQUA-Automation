@@ -136,7 +136,7 @@ def test_dotenv_parsing_and_precedence(tmp_path, monkeypatch):
     assert cfg["database"]["use_windows_auth"] is False  # 轉成 bool
     assert cfg["database"]["name"] == "Name With Spaces"
     assert cfg["database"]["server"] == "keep-me"        # 空值不蓋
-    assert any("環境變數" in a for a in applied)
+    assert any("environment" in a for a in applied)
 
 
 def test_password_never_appears_in_the_override_log(tmp_path, monkeypatch):
@@ -245,13 +245,13 @@ def test_worker_lifecycle_and_unknown_command():
     assert w.ready.wait(10) and w.init_error is None
     assert w.backend.before_item is not None              # 鉤子在 ready 之前就掛好了
     cmd = w.submit("no_such_command")
-    with pytest.raises(ValueError, match="未知的命令"):
+    with pytest.raises(ValueError, match="unknown command"):
         cmd.wait(timeout=5)
     assert w.submit("refresh_groups").wait(timeout=5)
     w.stop()
     w.join(timeout=5)
     assert not w.is_alive()
-    assert ("info", "【模擬模式】已關閉") in logs(state)
+    assert ("info", "[mock] closed") in logs(state)
 
 
 def test_make_worker_refuses_an_unknown_backend():
@@ -270,7 +270,7 @@ def test_backend_init_failure_is_reported_not_hung():
     w.start()
     assert w.ready.wait(5) and "no ACQUA here" in str(w.init_error)
     w.join(timeout=5)
-    assert any("後端初始化失敗" in t for _, t in logs(state))
+    assert any("Backend initialisation failed" in t for _, t in logs(state))
 
 
 def test_command_wait_times_out():

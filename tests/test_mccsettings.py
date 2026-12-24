@@ -114,7 +114,7 @@ def test_report_goes_into_the_md_table(tmp_path):
         rep.record({"state": "nope"})                 # 不合格:什麼都不寫
     text = io.open(rep.path, encoding="utf-8").read()
     lines = [x for x in text.splitlines() if x.startswith("| 20")]
-    assert text.startswith("# MCC 回報紀錄") and len(lines) == 2
+    assert text.startswith("# MCC reports") and len(lines) == 2
     assert "| 10.0.0.9 | r1 | j-1 | RR_2m3 | done |" in lines[0]
     assert "pi-05 \\| offline retry" in lines[1]       # | 與換行不會弄壞表格
     assert [r["setup_id"] for r in rep.recent()] == ["RR_3m5", "RR_2m3"]

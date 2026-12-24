@@ -99,7 +99,7 @@ def apply_to(config: dict, path=".env") -> list:
         for part in where[:-1]:
             node = node.setdefault(part, {})
         node[where[-1]] = _cast(key, raw)
-        src = "環境變數" if key in os.environ else ".env"
+        src = "environment" if key in os.environ else ".env"
         # 密碼不進 log
         shown = "***" if ("PASSWORD" in key or "TOKEN" in key) else node[where[-1]]
         applied.append("%s=%s(%s)" % (key, shown, src))
@@ -122,4 +122,4 @@ def load_config(base_dir: str, path: Optional[str] = None) -> dict:
             cfg["_loaded_from"] = os.path.basename(candidate)
             cfg["_env_overrides"] = apply_to(cfg, os.path.join(base_dir, ".env"))
             return cfg
-    raise SystemExit("找不到 config.json 或 config.example.json")
+    raise SystemExit("config.json / config.example.json not found")

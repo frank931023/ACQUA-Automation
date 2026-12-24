@@ -89,20 +89,20 @@ class AcquaBackend(ABC):
         讀回來對不上就丟例外 —— 呼叫端(/api/run)會拒絕開跑,
         不讓這一批用錯的值量完。
         """
-        from .wizard import dut_writes, dut_mismatches
+        from .wizard import KEEPS_ACQUA, dut_mismatches, dut_writes
         if not values:
             return {"written": {}, "deleted": [], "notes": []}
         try:
             groups = self.wizard_options() or []
         except Exception as exc:                            # noqa: BLE001
             groups = []
-            self.state.log(f"  讀不到精靈的表單({exc}),只寫計畫裡有填的", "warn")
+            self.state.log(f"  could not read the wizard forms ({exc}) - writing only what the plan has", "warn")
         current = self.list_variables()
         writes, deletes, notes = dut_writes(values, groups, current)
-        self.state.log("DUT 屬性:寫進 ACQUA %d 個變數%s" % (
-            len(writes), (",刪掉 %d 個" % len(deletes)) if deletes else ""))
+        self.state.log("DUT properties: writing %d variable(s) to ACQUA%s" % (
+            len(writes), (", deleting %d" % len(deletes)) if deletes else ""))
         for n in notes:
-            self.state.log("  " + n, "warn" if "沿用" in n else "info")
+            self.state.log("  " + n, "warn" if KEEPS_ACQUA in n else "info")
         self.set_variables(writes)
         if deletes:
             self.delete_variables(deletes)
@@ -110,7 +110,7 @@ class AcquaBackend(ABC):
         if bad:
             raise RuntimeError("DUT properties did not stick in ACQUA: " + "; ".join(
                 "%s wanted %r, read back %r" % b for b in bad))
-        self.state.log("  ✓ 讀回來比對一致")
+        self.state.log("  ✓ read back, all match")
         return {"written": writes, "deleted": deletes, "notes": notes}
 
     def precheck_run(self, row_ids) -> dict:
@@ -153,10 +153,10 @@ class AcquaBackend(ABC):
         try:
             self.begin_hardware(hardware)
             hw = self.active_hardware_setting()
-            self.state.log(f"=== 開始逐項執行:共 {total} 筆 ===")
-            self.state.log(f"    這批的名稱:{batch['comment'] or '(未命名)'}")
-            self.state.log(f"    硬體設定:{hw or '(讀不到)'}"
-                           + (f"(這一批會切 {len(hardware)} 次)" if hardware else ""))
+            self.state.log(f"=== Running {total} item(s), one at a time ===")
+            self.state.log(f"    run name: {batch['comment'] or '(none)'}")
+            self.state.log(f"    hardware setting: {hw or '(unreadable)'}"
+                           + (f" (switched {len(hardware)} time(s) in this batch)" if hardware else ""))
             if rl:
                 rl.start(mode="selected", comment=batch["comment"],
                          database=self.state.database,
@@ -173,7 +173,7 @@ class AcquaBackend(ABC):
                 self._item_started(i, smd)
                 self.run_before_item(smd)                    # 擺位(app.py 掛的鉤子)
                 if self.state.cancel_requested:              # 等換擺位的時候按了 Stop
-                    self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
+                    self.state.log(f"■ Stopped - ran {i} / {total} item(s)", "warn")
                     stopped = True
                     break
                 self.apply_hardware(smd)
@@ -192,10 +192,10 @@ class AcquaBackend(ABC):
             win_warn = self.log_window_warnings()
             snap = self.state.snapshot()["summary"]
             self.state.log(
-                f"=== 結束:{snap['passed']} PASS / {snap['failed']} FAIL"
-                + (f" ・ ⚠️ {warn} 筆擺位未套用" if warn else "")
-                + (f" ・ ⚠️ {hw_warn} 筆硬體條件不對" if hw_warn else "")
-                + (f" ・ ⚠️ {win_warn} 筆量測中 ACQUA 跳出要人處理的視窗" if win_warn else "") + " ===")
+                f"=== Done: {snap['passed']} PASS / {snap['failed']} FAIL"
+                + (f" · ⚠️ {warn} without their setup" if warn else "")
+                + (f" · ⚠️ {hw_warn} with wrong hardware conditions" if hw_warn else "")
+                + (f" · ⚠️ {win_warn} where ACQUA stopped to ask" if win_warn else "") + " ===")
 
     def _may_continue(self, i: int, total: int) -> bool:
         """兩筆之間的閘:中止就回 False;暫停就在這裡等(期間照打訊息幫浦)。"""
@@ -203,7 +203,7 @@ class AcquaBackend(ABC):
             self.pump()
             time.sleep(0.1)
         if self.state.cancel_requested:
-            self.state.log(f"■ 已中止 —— 跑了 {i} / {total} 筆", "warn")
+            self.state.log(f"■ Stopped - ran {i} / {total} item(s)", "warn")
             return False
         return True
 
@@ -260,14 +260,14 @@ class AcquaBackend(ABC):
         if not rows:
             return 0
         self.state.log(
-            "⚠️ 有 %d 筆沒套用到指定擺位 —— 這些結果可能是在錯誤的位置量到的"
+            "⚠️ %d item(s) did not get their setup - they may have been measured in the wrong position"
             % len(rows), "warn")
         for w in rows[:20]:
-            self.state.log("    %s %s ← 要「%s」(%s)" % (
+            self.state.log("    %s %s ← wanted '%s' (%s)" % (
                 self.smd_number(w.get("row_id")), w.get("title", ""),
                 w.get("wanted", ""), w.get("reason", "")), "warn")
         if len(rows) > 20:
-            self.state.log("    …另外還有 %d 筆,詳見結果表" % (len(rows) - 20),
+            self.state.log("    … and %d more, see the results table" % (len(rows) - 20),
                            "warn")
         return len(rows)
 
@@ -279,7 +279,7 @@ class AcquaBackend(ABC):
         """
         return self._log_flagged(
             "hw_warn", "hardware_warning",
-            "⚠️ 有 %d 筆量測時硬體條件不對 —— 這些數據不可信,判定是 PASS 也一樣")
+            "⚠️ %d item(s) were measured with wrong hardware conditions - do not trust them, PASS or not")
 
     def log_window_warnings(self) -> int:
         """跑完把「量測中 ACQUA 跳出要人處理的視窗」的清單再印一次。
@@ -289,7 +289,7 @@ class AcquaBackend(ABC):
         """
         return self._log_flagged(
             "window_warn", "window_warning",
-            "⚠️ 有 %d 筆量測中 ACQUA 跳出要人處理的視窗 —— 這幾筆有問題,要回頭看")
+            "⚠️ ACQUA stopped to ask during %d item(s) - they have a problem, look at them")
 
     def _log_flagged(self, field: str, csv_column: str, headline: str) -> int:
         """結果上帶著 field 疑慮的,列出前 20 筆,回傳筆數。"""
@@ -299,10 +299,10 @@ class AcquaBackend(ABC):
             return 0
         self.state.log(headline % len(rows), "warn")
         for r in rows[:20]:
-            self.state.log("    %s %s:%s" % (self.smd_number(r.get("row_id")), r.get("title", ""),
+            self.state.log("    %s %s: %s" % (self.smd_number(r.get("row_id")), r.get("title", ""),
                                              r.get(field)), "warn")
         if len(rows) > 20:
-            self.state.log("    …另外還有 %d 筆,詳見 CSV 的 %s 欄"
+            self.state.log("    … and %d more, see the %s column of the CSV"
                            % (len(rows) - 20, csv_column), "warn")
         return len(rows)
 
@@ -363,13 +363,13 @@ class AcquaBackend(ABC):
                 got = self.active_hardware_setting()
             except Exception as exc:                        # noqa: BLE001
                 got = None
-                self.state.log(f"    切硬體設定出錯:{exc}", "warn")
+                self.state.log(f"    could not switch the hardware setting: {exc}", "warn")
             if got == want:
                 self._hw_fail = None
-                self.state.log(f"    硬體設定讀回確認:{want}")
+                self.state.log(f"    hardware setting read back: {want}")
                 return
-        self._hw_fail = (f"硬體設定沒切到:要「{want}」,ACQUA 現在是「{got or '讀不到'}」"
-                         " —— 接線可能不對")
+        self._hw_fail = (f"hardware setting not applied: wanted '{want}', ACQUA has '{got or 'unreadable'}'"
+                         " - the wiring may be wrong")
         self.state.log("    ✗ " + self._hw_fail, "error")
 
     def hardware_issue(self) -> str:
@@ -385,9 +385,9 @@ class AcquaBackend(ABC):
         try:
             if self.active_hardware_setting() != orig:
                 self.set_hardware_setting(orig)
-                self.state.log(f"硬體設定切回開跑前的「{orig}」")
+                self.state.log(f"Hardware setting restored to '{orig}'")
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"硬體設定切不回「{orig}」:{exc}", "warn")
+            self.state.log(f"Could not restore the hardware setting '{orig}': {exc}", "warn")
 
     def run_before_item(self, smd) -> None:
         """安全地呼叫 before_item。兩個後端都走這支,保險只寫一份。
@@ -400,7 +400,7 @@ class AcquaBackend(ABC):
         try:
             self.before_item(smd, idle=self.pump)
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"    擺位處理出錯(繼續執行):{exc}", "warn")
+            self.state.log(f"    setup handling failed (continuing): {exc}", "warn")
 
     # ── 麥克風供電 ──────────────────────────────────
     # ACQUA 自己會切接線,但**不碰**供電。接線跳到沒供電的通道上時,
@@ -447,7 +447,7 @@ class AcquaBackend(ABC):
         self.script_reasons = None
         self._drop_context_objects(scope)
         self.state.set(ctx=None, **_ctx.clear_values(fields))
-        self.state.log("[上下文] %s —— 已作廢 %d 項衍生資料"
+        self.state.log("[context] %s - dropped %d derived field(s)"
                        % (reason, len(fields)), "warn")
 
     def _drop_context_objects(self, scope):

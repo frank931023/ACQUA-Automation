@@ -3,7 +3,7 @@
   "created": "2026-12-23T18:02:31",
   "title": "test small test",
   "description": "i want to go home",
-  "updated": "2026-12-23T18:02:31",
+  "updated": "2026-12-24T13:54:22",
   "items": [
     {
       "row_id": 3579,
@@ -30,7 +30,11 @@
       "occ": 0,
       "sig": "8863a62f",
       "smd_type": 34,
-      "number": 3
+      "number": 3,
+      "setup": {
+        "id": "shared_space_speakerphone_RR_1",
+        "name": "shared_space_speakerphone_RR_1"
+      }
     },
     {
       "row_id": 3582,
@@ -795,7 +799,11 @@
       "occ": 1,
       "sig": "3b111c2a",
       "smd_type": 12,
-      "number": 211
+      "number": 211,
+      "setup": {
+        "id": "shared_space_speakerphone_RR_3_1",
+        "name": "shared_space_speakerphone_RR_3_1"
+      }
     },
     {
       "row_id": 3813,

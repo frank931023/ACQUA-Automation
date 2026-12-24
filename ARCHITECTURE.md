@@ -44,7 +44,7 @@ acqua/state.py ─ SharedState:工作執行緒寫、Flask 執行緒讀的唯一�
 |---|---|---|
 | Flask 請求執行緒(多條) | werkzeug | 處理 HTTP;讀 `state`;下命令給 worker |
 | `acqua-com-worker`(一條) | `worker.AcquaWorker` | **唯一**碰 COM 的執行緒(STA);閒置時打訊息幫浦、更新麥克風供電快取 |
-| `winwatch` | 量測期間 | 監看 ACQUA 跳出來的視窗,照規則按掉或回報「在等人」;等 `unanswered_window_sec` 沒人回答就收掉並回報給後端(後端把那一筆標 `window_warn`) |
+| `winwatch` | 量測期間 | 監看 ACQUA 跳出來的視窗,照規則按掉或回報「在等人」;只有一顆按鈕的標準對話框馬上按(看圖示分通知 / 出事);等 `unanswered_window_sec` 沒人回答就收掉並回報給後端(後端把那一筆標 `window_warn`) |
 | `crane-mock` | 模擬機構 | 假裝換擺位(每個作業一條,短命) |
 | `idle-watchdog` | `--idle-exit` | 沒人用且沒在跑就收工 |
 

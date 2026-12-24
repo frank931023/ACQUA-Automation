@@ -85,5 +85,5 @@ def test_switch_that_does_not_take_flags_every_result_until_the_next_good_switch
     sw, _ = hwplan.switch_points(TARGETS, {PREP: "A", RR: "B"})
     mock.run_smds([1, 2, 3], hardware=sw)
     warn = {r["row_id"]: r["hw_warn"] for r in mock.state.results}
-    assert "沒切到" in warn[1] and "沒切到" in warn[2]               # 照跑,但標成不可信
+    assert "not applied" in warn[1] and "not applied" in warn[2]               # 照跑,但標成不可信
     assert warn[3] == ""                                           # 切到 B 之後恢復正常

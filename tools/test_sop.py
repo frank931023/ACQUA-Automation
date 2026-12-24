@@ -125,7 +125,7 @@ def main():
           sorted(by_row) == sorted(want) and all(len(v) == 1 for v in by_row.values()),
           "%d 筆結果 / %d 筆送出" % (len(res), len(want)))
     # 比對 _wait_item 的逾時訊息本身 —— 規則說明裡也有「逾時」兩個字
-    timeouts = [t for t in logs if t.strip().startswith("✗ 等待") and "逾時" in t]
+    timeouts = [t for t in logs if t.strip().startswith("✗ timed out after")]
     check("② 沒有一筆是逾時", not timeouts, timeouts[0].strip()[:80] if timeouts else "")
     cancelled = [t for t in logs if "cancelled by user" in t.lower()]
     check("③ 沒有自己把量測取消掉", not cancelled, cancelled[0][:80] if cancelled else "")

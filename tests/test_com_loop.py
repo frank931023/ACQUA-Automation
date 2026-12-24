@@ -160,7 +160,7 @@ def test_validation_happens_before_anything_changes(tmp_path):
         b.run_smds([11, 999])
     assert b.state.running is False and b.project.sent == [] and b.state.runlog.load() is None
     b.mo = None
-    with pytest.raises(RuntimeError, match="量測物件"):
+    with pytest.raises(RuntimeError, match="measurement object"):
         b.run_smds([11])
 
 
@@ -179,7 +179,7 @@ def test_hardware_warning_is_welded_into_each_result_until_fixed(tmp_path):
     b.active_hardware_setting = lambda: "A"
     b.run_smds([11, 12], hardware={11: "B"})
     warns = [r["hw_warn"] for r in b.state.snapshot()["results"]]
-    assert all("硬體設定沒切到" in w for w in warns)
+    assert all("hardware setting not applied" in w for w in warns)
 
 
 # ── 量測中有視窗沒人處理:這一筆標成有問題,整批繼續 ─────────────────
@@ -204,7 +204,7 @@ def _real_watcher_callbacks(b, monkeypatch, cfg_run=None):
 
 def test_grace_period_comes_from_config(tmp_path, monkeypatch):
     b = Fake(tmp_path)
-    assert _real_watcher_callbacks(b, monkeypatch)["ask_grace"] == 60.0        # 預設
+    assert _real_watcher_callbacks(b, monkeypatch)["ask_grace"] == 15.0        # 預設
     assert _real_watcher_callbacks(b, monkeypatch, {"unanswered_window_sec": 5})["ask_grace"] == 5.0
     assert _real_watcher_callbacks(b, monkeypatch,
                                    {"unanswered_window_sec": None})["ask_grace"] is None
@@ -238,13 +238,13 @@ def test_a_window_that_asks_flags_the_item_even_if_someone_closes_it(tmp_path, m
 
     b, res = _run_with_windows(tmp_path, monkeypatch, during)
     assert res[11]["passed"] is True                        # 判定照 ACQUA 的記
-    assert res[11]["window_warn"] == "[警告] Delay < 0, can't compensate delay.(在 ACQUA 被關掉)"
+    assert res[11]["window_warn"] == "[Warning] Delay < 0, can't compensate delay. (closed in ACQUA)"
     assert res[12]["window_warn"] == ""                     # 下一筆重新算
     assert b.state.snapshot()["summary"]["window_warn"] == 1
     assert len(b.project.sent) == 2                         # 整批繼續
     logs = [e["text"] for e in b.state.events_since(0) if e["kind"] == "log"]
-    assert any("1 筆量測中 ACQUA 跳出要人處理的視窗" in t for t in logs)
-    assert b.state.runlog.load()["done"][0]["window_warn"].startswith("[警告]")
+    assert any("where ACQUA stopped to ask" in t for t in logs)
+    assert b.state.runlog.load()["done"][0]["window_warn"].startswith("[Warning]")
 
 
 def test_how_it_was_closed_is_recorded(tmp_path, monkeypatch):
@@ -258,9 +258,9 @@ def test_how_it_was_closed_is_recorded(tmp_path, monkeypatch):
 
     _b, res = _run_with_windows(tmp_path, monkeypatch, during)
     assert res[11]["window_warn"] == (
-        "[警告] Delay < 0, can't compensate delay.(沒人回答,已自動按「确定」); "
-        "[Diagram](網頁上回答:click:取消); "
-        "[错误](沒人回答,已自動關閉)")
+        "[Warning] Delay < 0, can't compensate delay. (nobody answered, pressed 'OK' automatically); "
+        "[Diagram] (answered on the web page: pressed 'Cancel'); "
+        "[Error] (nobody answered, closed automatically)")
 
 
 def test_web_answer_for_an_unknown_window_records_nothing(tmp_path, monkeypatch):

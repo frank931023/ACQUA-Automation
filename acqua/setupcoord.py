@@ -54,17 +54,17 @@ def switches_for_run(items, resolved) -> tuple:
         sw = (it or {}).get("setup")
         if sw and sw.get("id"):
             if pending:
-                notes.append("切換點「%s」所在的測項都對不上,被下一個切換點「%s」取代"
+                notes.append("no item of the setup switch '%s' matched - replaced by the next switch '%s'"
                              % (pending[1]["name"], sw.get("name") or sw["id"]))
             pending = (i, {"id": str(sw["id"]), "name": str(sw.get("name") or sw["id"])})
         if pending and i in by_src:
             if pending[0] != i:
-                notes.append("第 %d 筆對不上,切換點「%s」移到第 %d 筆"
+                notes.append("item %d did not match - the setup switch '%s' moved to item %d"
                              % (pending[0] + 1, pending[1]["name"], i + 1))
             out[by_src[i]] = pending[1]
             pending = None
     if pending:
-        notes.append("切換點「%s」後面沒有任何對得上的測項,不會執行" % pending[1]["name"])
+        notes.append("no item after the setup switch '%s' matched - it will not run" % pending[1]["name"])
     return out, notes
 
 
@@ -90,9 +90,9 @@ class SetupCoordinator:
         self._skipping = None
         self.state.set(setup_not_applied=[], setup_hold=None)  # 上一輪的不能跟到這一輪
         if self._switch:
-            self.state.log("擺位:這一批有 %d 個切換點(%s)" % (
+            self.state.log("Setup: %d switch(es) in this batch (%s)" % (
                 len(self._switch),
-                "、".join(v["name"] for v in self._switch.values())))
+                ", ".join(v["name"] for v in self._switch.values())))
 
     def before_item(self, smd, idle=None):
         """每一筆送出前呼叫。**絕不丟例外**。"""
@@ -104,10 +104,10 @@ class SetupCoordinator:
                 self._apply(sw, rid, title, idle)
             elif self._skipping:
                 self.note_not_applied(rid, title, self._skipping,
-                                      "上一個切換點選了 Skip,在目前位置量")
+                                      "the previous setup switch was skipped - measured at the current position")
         except Exception as exc:                            # noqa: BLE001
             self.note_not_applied(rid, title, (self._switch.get(rid) or {}).get("name", "?"),
-                                  "擺位處理出錯:%s" % str(exc)[:80])
+                                  "setup handling failed: %s" % str(exc)[:80])
 
     def answer(self, action) -> bool:
         """網頁對「換擺位失敗」的回覆。沒有在等就回 False。"""
@@ -125,7 +125,7 @@ class SetupCoordinator:
         rows.append({"row_id": row_id, "title": title,
                      "wanted": wanted, "reason": reason})
         self.state.set(setup_not_applied=rows)
-        self.state.log(f"    ⚠️ 擺位未套用:「{wanted}」—— {reason}", "warn")
+        self.state.log(f"    ⚠️ setup not applied: '{wanted}' - {reason}", "warn")
         return len(rows)
 
     # ── 開跑前 ──────────────────────────────────────
@@ -153,12 +153,12 @@ class SetupCoordinator:
                 return                       # 這一筆不會送了,不用記
             action = self._hold(sw, rid, title, problem, idle)
             if action == RETRY:
-                self.state.log(f"    ↻ 再試一次換到擺位「{sw['name']}」")
+                self.state.log(f"    ↻ trying the setup '{sw['name']}' again")
                 continue
             if action == SKIP:
                 self._skipping = sw["name"]
                 self.note_not_applied(rid, title, sw["name"],
-                                      "換擺位失敗,選了 Skip 在目前位置量:%s" % problem)
+                                      "the setup switch failed, Skip was chosen - measured at the current position: %s" % problem)
             return                           # Skip,或在等的時候按了 Stop
 
     def _hold(self, sw, rid, title, problem, idle):
@@ -168,7 +168,7 @@ class SetupCoordinator:
         self.state.set(setup_hold={"setup_id": sw["id"], "setup_name": sw["name"],
                                    "row_id": rid, "title": title,
                                    "reason": problem, "since": time.time()})
-        self.state.log(f"⏸ 換擺位「{sw['name']}」失敗,序列暫停:{problem}", "warn")
+        self.state.log(f"⏸ switching to the setup '{sw['name']}' failed, the sequence is paused: {problem}", "warn")
         try:
             while not self._answered.wait(0.2):
                 if self._cancelled():
@@ -182,8 +182,8 @@ class SetupCoordinator:
     def _move(self, sw, idle):
         """換到 sw。成功回 None,否則回原因。"""
         if self.bridge is None:
-            return "沒有機構橋接"
-        self.state.log(f"    換擺位「{sw['name']}」…")
+            return "no MCC bridge"
+        self.state.log(f"    switching to the setup '{sw['name']}' …")
         try:
             self.bridge.submit(sw["id"], label=sw["name"])
         except Exception as exc:                            # noqa: BLE001
@@ -196,17 +196,17 @@ class SetupCoordinator:
         deadline = time.time() + self.move_timeout
         while self.bridge.busy():
             if self._cancelled():
-                return "序列中止(MCC 那邊的作業不會被中止,會自己走完)"
+                return "sequence stopped (the MCC job is not cancelled and will finish on its own)"
             if time.time() > deadline:
-                return "等了 %d 秒還沒完成" % int(self.move_timeout)
+                return "not finished after %d s" % int(self.move_timeout)
             if idle:
                 idle()
             time.sleep(self.poll_seconds)
 
         job = self.bridge.job() or {}
         if job.get("state") == "error":
-            return "MCC 回報失敗:%s" % str(job.get("error") or "")[:200]
+            return "the MCC reported an error: %s" % str(job.get("error") or "")[:200]
         if job.get("state") == "aborted":
-            return "MCC 那邊中止了作業:%s" % str(job.get("error") or "")[:200]
-        self.state.log(f"    已就位:「{sw['name']}」")
+            return "the MCC aborted the job: %s" % str(job.get("error") or "")[:200]
+        self.state.log(f"    in position: '{sw['name']}'")
         return None

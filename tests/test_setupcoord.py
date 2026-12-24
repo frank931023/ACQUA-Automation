@@ -83,14 +83,14 @@ def test_a_switch_on_a_missing_item_moves_to_the_next_one():
     resolved = [{"row_id": 900, "src": 0}, {"row_id": 902, "src": 2}]   # 第 2 筆對不上
     out, notes = switches_for_run(its, resolved)
     assert out == {902: B}
-    assert len(notes) == 1 and "移到第 3 筆" in notes[0]
+    assert len(notes) == 1 and "moved to item 3" in notes[0]
 
 
 def test_a_switch_with_nothing_after_it_is_reported():
     its = items("f1", "f2")
     its[1]["setup"] = B
     out, notes = switches_for_run(its, [{"row_id": 900, "src": 0}])
-    assert out == {} and "不會執行" in notes[0]
+    assert out == {} and "it will not run" in notes[0]
 
 
 # ── 執行時 ─────────────────────────────────────────
@@ -236,7 +236,7 @@ def test_two_switches_before_anything_resolves_keep_only_the_later_one():
     its[0]["setup"], its[1]["setup"] = A, B
     out, notes = switches_for_run(its, [{"row_id": 902, "src": 2}])
     assert out == {902: B}
-    assert any("被下一個切換點「B」取代" in n for n in notes)
+    assert any("replaced by the next switch 'B'" in n for n in notes)
 
 
 def test_waiting_for_an_answer_keeps_the_message_pump_running():

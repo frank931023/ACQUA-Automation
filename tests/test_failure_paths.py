@@ -68,7 +68,7 @@ def test_switching_project_clears_everything_tied_to_the_old_one():
         if field in s:
             assert not s[field], field
     assert s["open_project"] == other and s["ctx"]
-    assert any("[上下文] 切換專案至" in t for t in logs(state, "warn"))
+    assert any("[context] switched project to" in t for t in logs(state, "warn"))
 
 
 def test_switching_database_also_drops_the_project():
@@ -77,7 +77,7 @@ def test_switching_database_also_drops_the_project():
     assert b.connect("MOCK", "MOCK_Empty", True)
     s = state.snapshot()
     assert s["open_project"] is None and s["project_groups"] == [] and s["smds"] == []
-    assert any("資料庫由 MOCK_Demo 換成 MOCK_Empty" in t for t in logs(state))
+    assert any("database changed from MOCK_Demo to MOCK_Empty" in t for t in logs(state))
 
 
 # ── 模擬後端:跟真機一致的失敗 ─────────────────────────────
@@ -86,25 +86,25 @@ def test_mock_refuses_an_empty_database_name():
     state, b = mock_backend()
     assert b.connect("MOCK", "", True) is False
     assert not state.snapshot()["connected"]
-    assert "資料庫名稱是空的" in logs(state, "error")
+    assert "The database name is empty" in logs(state, "error")
 
 
 def test_mock_refuses_an_unknown_project_and_listing_without_one():
     state, b = mock_backend()
     b.connect("MOCK", "MOCK_Demo", True)
-    with pytest.raises(RuntimeError, match="找不到專案"):
+    with pytest.raises(RuntimeError, match="Project not found"):
         b.open_project(GROUP, "No Such Project")
-    with pytest.raises(RuntimeError, match="尚未開啟專案"):
+    with pytest.raises(RuntimeError, match="No project is open"):
         b.list_smds()
 
 
 def test_mock_measurement_object_create_or_refuse():
     state, b = opened()
-    with pytest.raises(RuntimeError, match="找不到量測物件"):
+    with pytest.raises(RuntimeError, match="Measurement object not found"):
         b.select_measurement_object("DUT_NEW", create_if_missing=False)
     b.select_measurement_object("DUT_NEW", create_if_missing=True)
     assert state.snapshot()["measurement_object"] == "DUT_NEW"
-    assert "已新增量測物件:DUT_NEW" in logs(state)
+    assert "Added the measurement object DUT_NEW" in logs(state)
 
 
 def test_mock_metadata_writes_only_filled_fields():
@@ -160,7 +160,7 @@ def test_mock_prediction_applies_the_given_dut_answers():
 
 def test_mock_mic_power_rejects_an_unknown_pair():
     _, b = mock_backend()
-    with pytest.raises(ValueError, match="不認得的通道組"):
+    with pytest.raises(ValueError, match="unknown channel pair"):
         b.set_mic_power("5-6")
 
 
@@ -183,7 +183,7 @@ def test_dut_props_still_written_when_the_wizard_form_cannot_be_read(monkeypatch
     monkeypatch.setattr(b, "wizard_options", broken)
     r = b.apply_dut_props({"DUT_x": "1"})
     assert r["written"]["DUT_x"] == "1"
-    assert any("讀不到精靈的表單(SQL down)" in t for t in logs(state, "warn"))
+    assert any("could not read the wizard forms (SQL down)" in t for t in logs(state, "warn"))
 
 
 def test_dut_props_that_do_not_stick_refuse_the_run(monkeypatch):
@@ -204,7 +204,7 @@ def test_hardware_already_right_is_not_switched_again(monkeypatch):
     b._hw_switches = {1000: now}
     b.apply_hardware({"row_id": 1000})
     assert calls == [] and b.hardware_issue() == ""
-    assert "    硬體設定讀回確認:%s" % now in logs(state)
+    assert "    hardware setting read back: %s" % now in logs(state)
 
 
 def test_hardware_that_cannot_be_restored_is_only_a_warning(monkeypatch):
@@ -216,7 +216,7 @@ def test_hardware_that_cannot_be_restored_is_only_a_warning(monkeypatch):
     monkeypatch.setattr(b, "set_hardware_setting", refuse)
     b._hw_original = "Some Other Setting"
     b.finish_hardware()                                               # 不丟例外
-    assert any("硬體設定切不回「Some Other Setting」:locked" in t for t in logs(state, "warn"))
+    assert any("Could not restore the hardware setting 'Some Other Setting': locked" in t for t in logs(state, "warn"))
 
 
 def test_a_crashing_setup_hook_never_stops_the_batch():
@@ -227,7 +227,7 @@ def test_a_crashing_setup_hook_never_stops_the_batch():
 
     b.before_item = hook
     b.run_before_item({"row_id": 1000})
-    assert any("擺位處理出錯(繼續執行):bridge exploded" in t for t in logs(state, "warn"))
+    assert any("setup handling failed (continuing): bridge exploded" in t for t in logs(state, "warn"))
 
 
 @pytest.mark.parametrize("n", [3, 25])
@@ -237,10 +237,10 @@ def test_end_of_run_summaries_list_every_doubtful_item(n):
                                   "wanted": "A", "reason": "r"} for i in range(n)])
     for i in range(n):
         state.add_result("t%d" % i, 1000 + i, "Passed", True, hw_warn="no power",
-                         window_warn="[警告] Delay < 0")
+                         window_warn="[Warning] Delay < 0")
     assert b.log_setup_warnings() == n and b.log_hw_warnings() == n
     assert b.log_window_warnings() == n
-    more = [t for t in logs(state, "warn") if "另外還有" in t]
+    more = [t for t in logs(state, "warn") if "… and" in t and "more" in t]
     assert len(more) == (3 if n > 20 else 0)
     assert any("window_warning" in t for t in more) == (n > 20)
     assert state.snapshot()["summary"]["window_warn"] == n
@@ -277,7 +277,7 @@ def test_worker_reports_a_window_check_that_itself_failed():
 
         w.backend.leftover_windows = broken
         assert w.leftover_windows() == []
-        assert any("檢查 ACQUA 殘留視窗失敗" in t for t in logs(state, "warn"))
+        assert any("Could not check ACQUA for leftover windows" in t for t in logs(state, "warn"))
     finally:
         w.stop()
         w.join(5)
@@ -313,7 +313,7 @@ def test_worker_survives_pump_and_mic_power_errors_and_warns_if_stopped_mid_run(
     state.set(running=True)
     w.stop()
     w.join(5)
-    assert any("工作執行緒結束時仍有量測在進行" in t for t in logs(state, "error"))
+    assert any("still running when the worker thread ended" in t for t in logs(state, "error"))
 
 
 def test_make_worker_builds_the_com_backend_lazily():

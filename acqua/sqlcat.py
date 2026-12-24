@@ -236,10 +236,10 @@ class SqlCatalog:
         self._tree_cache = None
         try:
             rows = self.query("SELECT DB_NAME() AS db, SUSER_NAME() AS usr")
-            self.state.log(f"[SQL] 已連線 {server} / {rows[0]['db']}(使用者 {rows[0]['usr']})")
+            self.state.log(f"[SQL] connected to {server} / {rows[0]['db']} (user {rows[0]['usr']})")
             return True
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"[SQL] 連線失敗:{exc}", "error")
+            self.state.log(f"[SQL] connection failed: {exc}", "error")
             return False
 
     def query(self, sql: str) -> list:

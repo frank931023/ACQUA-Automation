@@ -47,7 +47,7 @@ class Command:
 
     def wait(self, timeout=None):
         if not self.done.wait(timeout):
-            raise TimeoutError(f"命令逾時:{self.name}")
+            raise TimeoutError(f"command timed out: {self.name}")
         if self.error:
             raise self.error
         return self.result
@@ -113,12 +113,12 @@ class AcquaWorker(threading.Thread):
         對 bool 做跨執行緒讀寫在 CPython 是安全的。
         """
         self.state.set(cancel_requested=True, paused=False)
-        self.state.log("■ 已送出中止 —— 目前這筆跑完就停,不會再送下一筆", "warn")
+        self.state.log("■ Stop requested - the current item finishes, nothing else is sent", "warn")
 
     def request_pause(self):
         """暫停。停在兩筆之間,在途的那一筆會跑完。"""
         self.state.set(paused=True)
-        self.state.log("⏸ 已暫停", "warn")
+        self.state.log("⏸ Paused", "warn")
 
     def request_resume(self):
         """從暫停恢復。跟 request_cancel 一樣不走佇列。
@@ -126,7 +126,7 @@ class AcquaWorker(threading.Thread):
         run_smds 的迴圈在兩筆之間等 paused 變回 False,清掉旗標就接著跑。
         """
         self.state.set(cancel_requested=False, paused=False)
-        self.state.log("▶ 已繼續", "info")
+        self.state.log("▶ Resumed", "info")
 
     def answer_blocking(self, hwnd, action):
         """回答 ACQUA 的阻塞對話框。**不走佇列**。
@@ -152,7 +152,7 @@ class AcquaWorker(threading.Thread):
         except Exception as exc:                            # noqa: BLE001
             # 查不到 ≠ 乾淨。不擋開跑(查視窗本身壞掉不該讓整晚都跑不了),
             # 但一定要講出來 —— 以前這裡安靜地回 [],閘門等於沒有
-            self.state.log(f"⚠️ 檢查 ACQUA 殘留視窗失敗,這一批沒有經過這道檢查:{exc}", "warn")
+            self.state.log(f"⚠️ Could not check ACQUA for leftover windows - this batch skipped that check: {exc}", "warn")
             return []
 
     def stop(self):
@@ -191,7 +191,7 @@ class AcquaWorker(threading.Thread):
             self.ready.set()
         except Exception as exc:                       # noqa: BLE001
             self.init_error = exc
-            self.state.log(f"後端初始化失敗:{exc}", "error")
+            self.state.log(f"Backend initialisation failed: {exc}", "error")
             self.state.log(traceback.format_exc(), "error")
             self.ready.set()
             return
@@ -208,7 +208,7 @@ class AcquaWorker(threading.Thread):
                     self.last_pump_error = None
                 except Exception as exc:               # noqa: BLE001
                     self.last_pump_error = str(exc)[:200]
-                    self.state.log(f"訊息幫浦錯誤:{exc}", "error")
+                    self.state.log(f"Message pump error: {exc}", "error")
                 self._refresh_mic_cache()
                 continue
 
@@ -225,10 +225,10 @@ class AcquaWorker(threading.Thread):
         # IsMeasuring=True 回不來(2026-08-17 實測過)。
         if self.state.running:
             self.state.log(
-                "⚠️ 工作執行緒結束時仍有量測在進行 —— "
-                "ACQUA 可能會停在 IsMeasuring=True。"
-                "請到 ACQUA 視窗確認並取消。", "error")
-        with best_effort("後端收工(shutdown)"):
+                "⚠️ A measurement was still running when the worker thread ended - "
+                "ACQUA may be left with IsMeasuring=True. "
+                "Check ACQUA and cancel it there.", "error")
+        with best_effort("shut the backend down"):
             self.backend.shutdown()
 
     def _dispatch(self, cmd: Command):
@@ -267,11 +267,11 @@ class AcquaWorker(threading.Thread):
         handler = handlers.get(cmd.name)
         try:
             if handler is None:
-                raise ValueError(f"未知的命令:{cmd.name}")
+                raise ValueError(f"unknown command: {cmd.name}")
             cmd.result = handler(**cmd.kwargs)
         except Exception as exc:                       # noqa: BLE001
             cmd.error = exc
-            self.state.log(f"命令 {cmd.name} 失敗:{exc}", "error")
+            self.state.log(f"command {cmd.name} failed: {exc}", "error")
             self.state.log(traceback.format_exc(), "error")
         finally:
             cmd.done.set()
@@ -287,5 +287,5 @@ def make_worker(config: dict, state: SharedState, before_item=None) -> AcquaWork
         from .backend_mock import MockBackend
         factory = MockBackend
     else:
-        raise ValueError(f"config.backend 只能是 'mock' 或 'com',收到:{kind!r}")
+        raise ValueError(f"config.backend must be 'mock' or 'com', got {kind!r}")
     return AcquaWorker(factory, state, config, before_item=before_item)

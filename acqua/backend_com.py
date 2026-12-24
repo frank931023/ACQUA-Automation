@@ -44,6 +44,15 @@ from .constants import (
 from .errors import best_effort
 
 
+def _english_action(action):
+    """網頁回答的 action("click:确定" / "close")→ 給人看的英文(按鈕字換成英文)。"""
+    from .winwatch import english
+    a = str(action or "")
+    if a.startswith("click:"):
+        return "pressed %r" % english(a.split(":", 1)[1])
+    return "closed" if a == "close" else a
+
+
 class _Events:
     """COM 事件接收器。
 
@@ -81,7 +90,7 @@ class _Events:
         # 這是唯一能拿到總數的地方。
         self.backend._batch_total = int(NbrOfMeasurements or 0)
         self.backend._batch_index = 0
-        self._st().log(f"ACQUA 回報:即將進行 {NbrOfMeasurements} 筆量測")
+        self._st().log(f"ACQUA: about to run {NbrOfMeasurements} measurement(s)")
 
     def OnBeginSingleMeasurement(self, SMDTitle, Progress, NbrOfMeasurements):
         # ⚠️ Progress 參數實測永遠回 1,不能用 —— 自己數。
@@ -127,8 +136,8 @@ class _Events:
         self.backend._measuring_done = True
         # ⭐ ResultOverview 是 Variant,CHM 沒有說明結構。
         #    這是唯一可能一次拿到整批數值的地方 —— 階段 4 務必把它 dump 出來研究。
-        self._st().log(f"ACQUA 回報:完成 {NbrOfMeasurementsFinished}/{NbrOfMeasurements}"
-                       f"{'(已取消)' if Canceled else ''}")
+        self._st().log(f"ACQUA: finished {NbrOfMeasurementsFinished}/{NbrOfMeasurements}"
+                       f"{' (cancelled)' if Canceled else ''}")
         try:
             self._st().log(f"  ResultOverview type={type(ResultOverview).__name__} "
                            f"value={ResultOverview!r}"[:500], "warn")
@@ -181,9 +190,9 @@ class ComBackend(AcquaBackend):
         self._pythoncom = pythoncom
         bits = struct.calcsize("P") * 8
         self.state.set(backend_kind="com")
-        self.state.log(f"Python {bits}-bit;ACQUA 為 32-bit")
+        self.state.log(f"Python {bits}-bit; ACQUA is 32-bit")
         if bits != 32:
-            self.state.log("⚠️ 建議改用 32-bit Python —— TypeLib 只註冊了 win32 分支", "warn")
+            self.state.log("⚠️ Use a 32-bit Python - the TypeLib is only registered for win32", "warn")
 
         # COM 事件需要 STA(單執行緒公寓)。這一步必須在本執行緒上做。
         pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
@@ -193,19 +202,19 @@ class ComBackend(AcquaBackend):
         # 先看 ACQUA 在不在 —— 不在的話 COM 會自己去啟動,但那要等很久
         running = self._acqua_is_running()
         if running:
-            self.state.log("偵測到 ACQUA 已在執行,將接上現有實例")
+            self.state.log("ACQUA is already running - attaching to it")
         else:
-            self.state.log("⚠️ ACQUA 沒有在執行。COM 會嘗試自動啟動它,"
-                           "但這可能要 1~3 分鐘,而且不一定成功。"
-                           "建議先手動開啟 ACQUA 再啟動本程式。", "warn")
+            self.state.log("⚠️ ACQUA is not running. COM will try to start it, "
+                           "which can take 1-3 minutes and may fail. "
+                           "Better: open ACQUA first, then start this service.", "warn")
 
-        self.state.log(f"建立 COM 物件:{PROGID_ACQUA} …")
+        self.state.log(f"Creating the COM object {PROGID_ACQUA} …")
         try:
             self.app = win32com.client.DispatchWithEvents(PROGID_ACQUA, _Events)
         except Exception as exc:                            # noqa: BLE001
-            raise RuntimeError(self._explain_com_error(exc, "建立 COM 物件失敗")) from exc
+            raise RuntimeError(self._explain_com_error(exc, "Could not create the COM object")) from exc
 
-        self.state.log("等待 ACQUA 啟動(AppLoadFinished)…")
+        self.state.log("Waiting for ACQUA to finish loading (AppLoadFinished) …")
         try:
             # ⚠️ Dispatch 成功 ≠ 物件可用。ACQUA 還在初始化時,
             #    讀任何屬性都會丟 RPC 錯誤 —— 這裡要容忍並重試。
@@ -213,13 +222,13 @@ class ComBackend(AcquaBackend):
                              timeout=300, what="AppLoadFinished",
                              tolerate_com_errors=True)
         except Exception as exc:                            # noqa: BLE001
-            raise RuntimeError(self._explain_com_error(exc, "等待 ACQUA 就緒失敗")) from exc
+            raise RuntimeError(self._explain_com_error(exc, "ACQUA did not become ready")) from exc
 
         self.state.set(acqua_ready=True)
-        self.state.log("ACQUA 已就緒")
+        self.state.log("ACQUA is ready")
 
         try:
-            self.state.log(f"ACQUA 目前:{self.app.SelectedSQLServerName} / "
+            self.state.log(f"ACQUA is on {self.app.SelectedSQLServerName} / "
                            f"{self.app.SelectedDatabaseName}")
         except Exception:                                   # noqa: BLE001
             pass
@@ -232,7 +241,7 @@ class ComBackend(AcquaBackend):
         # 先把視窗監看器收掉 —— 不然它會繼續關 ACQUA 的對話框
         w = getattr(self, "_watcher", None)
         if w:
-            with best_effort("關閉視窗監看器"):
+            with best_effort("stop the window watcher"):
                 w.stop()
             self._watcher = None
         self.app = None
@@ -268,24 +277,24 @@ class ComBackend(AcquaBackend):
         except Exception:                                   # noqa: BLE001
             code = None
         table = {
-            0x800706BA: ("RPC 伺服器無法使用",
-                         "ACQUA 沒有在執行,或啟動到一半失敗。"),
-            0x800706BE: ("遠端程序呼叫失敗",
-                         "ACQUA 還在初始化,或中途當掉了。"),
-            0x80080005: ("伺服器執行失敗",
-                         "COM 啟動 ACQUA 失敗 —— 常見於授權未生效或 dongle 沒插。"),
-            0x80040154: ("類別未註冊",
-                         "ACQUA 的 COM 沒註冊,或你用的是 64-bit Python(必須 32-bit)。"),
-            0x80070005: ("存取被拒",
-                         "權限問題 —— 試試看以相同使用者身分執行,或關掉以系統管理員執行。"),
+            0x800706BA: ("RPC server unavailable",
+                         "ACQUA is not running, or failed while starting."),
+            0x800706BE: ("Remote procedure call failed",
+                         "ACQUA is still initialising, or crashed."),
+            0x80080005: ("Server execution failed",
+                         "COM could not start ACQUA - usually the licence or the dongle."),
+            0x80040154: ("Class not registered",
+                         "ACQUA's COM is not registered, or this is a 64-bit Python (must be 32-bit)."),
+            0x80070005: ("Access denied",
+                         "Permissions - run as the same user as ACQUA (or both without admin rights)."),
         }
         name, hint = table.get(code, (str(exc), ""))
         msg = f"{prefix}:{name}"
         if hint:
-            msg += f"\n  可能原因:{hint}"
-        msg += ("\n  建議:1) 先手動開啟 ACQUA 並等它完全載入"
-                "  2) 確認 dongle 已插入、ACOPT18 授權有效"
-                "  3) 用 --backend mock 確認程式本身沒問題")
+            msg += f"\n  Likely cause: {hint}"
+        msg += ("\n  Try: 1) open ACQUA by hand and wait until it has loaded"
+                "  2) check the dongle and the ACOPT18 licence"
+                "  3) run with --backend mock to rule out this program")
         return msg
 
     def _wait_until(self, predicate, timeout=120.0, interval=0.05, what="condition",
@@ -308,14 +317,14 @@ class ComBackend(AcquaBackend):
                     raise
                 last_exc = exc
                 if not notified:
-                    self.state.log("ACQUA 尚未回應(啟動中),持續重試…", "warn")
+                    self.state.log("ACQUA is not answering yet (starting) - retrying …", "warn")
                     notified = True
             self.pump()
             time.sleep(max(interval, 0.2) if last_exc is not None else interval)
             if time.monotonic() > deadline:
                 if last_exc is not None:
                     raise last_exc
-                raise TimeoutError(f"等待逾時({timeout}s):{what}")
+                raise TimeoutError(f"Timed out after {timeout} s: {what}")
 
     def _record(self, rid, title, code, source):
         """記一筆結果 —— state 與 runlog 都寫,所有結果都走這一支。
@@ -338,16 +347,16 @@ class ComBackend(AcquaBackend):
         rl = self.state.runlog
         if rl:
             # 執行紀錄寫不進去 = 中斷後「接續跑」會少這一筆;量測本身不受影響
-            with best_effort("把這一筆寫進執行紀錄 runs/current.json "):
+            with best_effort("write this item to the run log runs/current.json"):
                 rl.record(rec)
         if code >= 0:
             self.state.log(f"    → {'PASS' if passed else 'FAIL'}({desc})"
-                           + ("  [資料庫]" if source == "sql" else ""),
+                           + ("  [from the database]" if source == "sql" else ""),
                            "info" if passed else "error")
         if hw:
-            self.state.log(f"    ⚠️ 量測條件有問題,這筆數據不可信:{hw}", "warn")
+            self.state.log(f"    ⚠️ Hardware conditions were wrong - do not trust this result: {hw}", "warn")
         if win:
-            self.state.log(f"    ⚠️ 量測中 ACQUA 跳出要人處理的視窗,這筆有問題:{win}", "warn")
+            self.state.log(f"    ⚠️ ACQUA stopped to ask during this item - it has a problem: {win}", "warn")
         return rec
 
     def _path_of(self, row_id):
@@ -380,23 +389,23 @@ class ComBackend(AcquaBackend):
             # 不去判斷「有沒有換」,因為那個判斷本身就是先前 bug 的來源。
             self._reset_context(
                 "database",
-                ("資料庫由 %s 換成 %s" % (prev, self.state.database)) if prev
-                else ("連線至 %s" % self.state.database))
+                ("database changed from %s to %s" % (prev, self.state.database)) if prev
+                else ("connected to %s" % self.state.database))
             self._update_context()
-            self.state.log(f"已連線 {self.state.server} / {self.state.database}")
+            self.state.log(f"Connected to {self.state.server} / {self.state.database}")
         else:
-            self.state.log("資料庫連線失敗(SelectDatabase 回傳 False)", "error")
+            self.state.log("Could not connect to the database (SelectDatabase returned False)", "error")
         return ok
 
     def list_databases(self, server=""):
         from .sqlcat import list_databases as _ls
         srv = server or self.state.server or self.config.get("database", {}).get("server", "")
         if not srv:
-            raise RuntimeError("沒有指定 SQL Server")
+            raise RuntimeError("No SQL Server given")
         dbs = _ls(srv)
         n = sum(1 for d in dbs if d["is_acqua"])
         self.state.set(databases=dbs)
-        self.state.log(f"[SQL] {srv} 上有 {len(dbs)} 個資料庫,其中 {n} 個是 ACQUA 庫")
+        self.state.log(f"[SQL] {srv} has {len(dbs)} database(s), {n} of them ACQUA databases")
         return dbs
 
     def refresh_project_groups(self):
@@ -432,7 +441,7 @@ class ComBackend(AcquaBackend):
                     if str(pj.Title).strip() == want_p:
                         return pj
             if attempt == 1:
-                self.state.log("[專案] 第一次沒找到,重讀 ProjectGroups 再試", "warn")
+                self.state.log("[project] not found at first - re-reading ProjectGroups", "warn")
                 self.pump()
         return None
 
@@ -440,19 +449,19 @@ class ComBackend(AcquaBackend):
         target = self._find_project(group, project)
         if target is None:
             raise RuntimeError(
-                f"找不到專案:{group} / {project} —— "
-                "請按「重新讀取」更新專案清單")
+                f"Project not found: {group} / {project} - "
+                "press Reload to refresh the project list")
 
         # 開新專案前先作廢舊專案的一切(含 COM 的 MO 物件)
-        self._reset_context("project", "切換專案至 %s" % project)
+        self._reset_context("project", "switched project to %s" % project)
         try:
             target.SelectAsActive()                 # 這裡拿到的是 IProject,只能做這件事
         except Exception as exc:                    # noqa: BLE001
             msg = str(exc)
             if "cannot be modified" in msg or "is a standard" in msg:
                 raise RuntimeError(
-                    f"「{project}」是 Standards 群組裡的標準範本,ACQUA 不允許直接執行。"
-                    "請在 ACQUA 裡把它複製成一個實際專案,再回來選那一個。") from exc
+                    f"'{project}' is a template in the Standards group - ACQUA does not run templates. "
+                    "Copy it to a real project in ACQUA and pick that one.") from exc
             raise
 
         # ⚠️ SelectAsActive 是非同步的。SelectedProjectLoaded 在「上一個專案
@@ -470,7 +479,7 @@ class ComBackend(AcquaBackend):
                 return False
 
         try:
-            self._wait_until(arrived, timeout=300, what=f"專案切換到 {want}")
+            self._wait_until(arrived, timeout=300, what=f"switching the project to {want}")
         except Exception as exc:                    # noqa: BLE001
             got = ""
             try:
@@ -478,14 +487,14 @@ class ComBackend(AcquaBackend):
             except Exception:                       # noqa: BLE001 — 只是補充說明,讀不到就不講
                 pass
             raise RuntimeError(
-                f"ACQUA 沒有切到「{project}」"
-                + (f",目前仍是「{got}」" if got else "")
-                + " —— 請到 ACQUA 視窗看看有沒有對話框在等人") from exc
+                f"ACQUA did not switch to '{project}'"
+                + (f" (still on '{got}')" if got else "")
+                + " - check ACQUA for a dialog waiting for an answer") from exc
 
         self.project = self.app.SelectedProject     # ⭐ 現在才是 IProjectSelected
         self.state.set(open_group=group, open_project=str(self.project.Title))
         self._update_context()
-        self.state.log(f"已開啟專案:{group} / {self.project.Title}")
+        self.state.log(f"Project open: {group} / {self.project.Title}")
 
         # 沒有量測物件的專案跑不了,而且**程式建不出來**
         #(AddMeasurementObject 實測一律回 -1)。
@@ -494,14 +503,14 @@ class ComBackend(AcquaBackend):
             mos = self._catalog().list_mobjects(project_id=self._project_id())
             if not mos:
                 self.state.log(
-                    f"⚠️ 「{self.project.Title}」底下沒有任何量測物件 —— "
-                    "請先在 ACQUA 裡建一個,否則沒辦法執行", "error")
+                    f"⚠️ '{self.project.Title}' has no measurement object - "
+                    "create one in ACQUA first, nothing can run without it", "error")
         except Exception:                                   # noqa: BLE001
             pass        # 只是提醒,查不到就算了
 
     def select_measurement_object(self, title, create_if_missing=True):
         if self.project is None:
-            raise RuntimeError("尚未開啟專案")
+            raise RuntimeError("No project is open")
         # ⚠️ 實測(2026-08-10):專案底下一個 MO 都沒有時,
         #    存取 .MeasurementObjects 本身就會丟 "Index out of range",
         #    不是回傳空集合。所以整段都要包起來。
@@ -510,7 +519,7 @@ class ComBackend(AcquaBackend):
             mos = self.project.MeasurementObjects
             titles = [str(mos.Item(i).Title) for i in range(mos.Count)]
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"量測物件清單讀取失敗(通常代表一個都沒有):{exc}", "warn")
+            self.state.log(f"Could not read the measurement objects (usually: there are none): {exc}", "warn")
 
         if title not in titles:
             if not create_if_missing:
@@ -518,9 +527,9 @@ class ComBackend(AcquaBackend):
                 # AddMeasurementObject 實測建不起來(見下方),所以唯一的
                 # 出路就是去 ACQUA 裡建。
                 raise RuntimeError(
-                    f"這個專案裡沒有量測物件「{title}」。"
-                    + (f"現有的是:{'、'.join(titles)}。" if titles else "")
-                    + "請先在 ACQUA 裡建立它,再回來選。")
+                    f"This project has no measurement object '{title}'. "
+                    + (f"It has: {', '.join(titles)}. " if titles else "")
+                    + "Create it in ACQUA first, then pick it here.")
             if mos is None:
                 mos = self.project.MeasurementObjects   # 讓它再丟一次,錯誤才看得到
             # ⚠️ TypeLib 說它回傳「新物件的索引」,-1 = 失敗。
@@ -528,24 +537,24 @@ class ComBackend(AcquaBackend):
             #    而且資料庫裡完全沒有新資料。以前沒檢查回傳值,還印了
             #    「已新增量測物件」—— 那行 log 是假的,後面才在
             #    SelectActiveMeasurementObject 回 None 時才炸,很難查。
-            idx = mos.AddMeasurementObject(title, "由自動化建立")
+            idx = mos.AddMeasurementObject(title, "created by the automation")
             if idx is None or int(idx) < 0:
                 raise RuntimeError(
-                    f"ACQUA 不接受新增量測物件「{title}」"
-                    f"(AddMeasurementObject 回傳 {idx})。"
-                    "請先在 ACQUA 裡建立這個量測物件,再回來選它。")
-            self.state.log(f"已新增量測物件:{title}(索引 {idx})")
+                    f"ACQUA refused to add the measurement object '{title}' "
+                    f"(AddMeasurementObject returned {idx}). "
+                    "Create it in ACQUA first, then pick it here.")
+            self.state.log(f"Added the measurement object {title} (index {idx})")
 
         # SelectActiveMeasurementObject 接受「索引或名稱」(Variant)
         self.mo = self.project.SelectActiveMeasurementObject(title)
         if self.mo is None:
-            raise RuntimeError(f"選取量測物件失敗:{title}")
+            raise RuntimeError(f"Could not select the measurement object {title}")
         self.state.set(measurement_object=str(self.mo.Title))
-        self.state.log(f"已選定量測物件:{self.mo.Title}")
+        self.state.log(f"Measurement object: {self.mo.Title}")
 
     def write_metadata(self, props):
         if self.mo is None:
-            raise RuntimeError("尚未選定量測物件")
+            raise RuntimeError("No measurement object selected")
         for k, v in props.items():
             if not v or k.startswith("_"):
                 continue
@@ -573,7 +582,7 @@ class ComBackend(AcquaBackend):
                 project_title=self.state.open_project, project_id=self._project_id()))
         except Exception as exc:                            # noqa: BLE001
             scripts = {}
-            self.state.log(f"[腳本] 讀不到腳本原始碼({exc})—— 改用 config 的清單判斷", "warn")
+            self.state.log(f"[scripts] could not read the script sources ({exc}) - using the lists in config", "warn")
         lib, files = {}, {}
         try:
             for z in cat.project_libraries(project_title=self.state.open_project,
@@ -581,12 +590,12 @@ class ComBackend(AcquaBackend):
                 files.update(scriptwiz.library_files(z.get("blob")))
             lib = scriptwiz.library_gui_names(files)
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"[腳本] 讀不到專案的函式庫(HSL)({exc})", "warn")
+            self.state.log(f"[scripts] could not read the project library (HSL) ({exc})", "warn")
         try:
             own_hw = cat.mmd_settings(self._project_id(), tree_rows=rows)
         except Exception as exc:                            # noqa: BLE001
             own_hw = {}
-            self.state.log(f"[硬體設定] 讀不到資料夾自己的設定({exc})", "warn")
+            self.state.log(f"[hardware] could not read the folders' own settings ({exc})", "warn")
         self._pdata = {"key": key, "rows": rows, "scripts": scripts,
                        "library": {"files": files, "gui": lib},
                        "reasons": {rid: scriptwiz.gui_check(x["source"], lib)
@@ -614,8 +623,8 @@ class ComBackend(AcquaBackend):
         groups = d["groups"]
         self.state.set(wizard_groups=groups, wizard_scopes=d["scopes"])
         exact = [g for g in groups if g.get("exact")]
-        self.state.log("[精靈] %d 題讀自精靈腳本(%s)、%d 組從條件式反推" % (
-            len(exact), "、".join(sorted({g["wizard"] for g in exact})) or "無",
+        self.state.log("[wizard] %d group(s) read from wizard scripts (%s), %d inferred from conditions" % (
+            len(exact), ", ".join(sorted({g["wizard"] for g in exact})) or "none",
             len(groups) - len(exact)))
         return groups
 
@@ -668,7 +677,7 @@ class ComBackend(AcquaBackend):
 
         smds = self.state.smds or []
         if not smds:
-            raise RuntimeError("目前沒有載入任何測項,無法對應計畫內容")
+            raise RuntimeError("No items are loaded - cannot match the plan")
 
         now_fp = fingerprint_of(smds)
         # ⚠️ 指紋只在「同一個專案」才有意義 —— 跨專案本來就是另一棵樹,
@@ -710,7 +719,7 @@ class ComBackend(AcquaBackend):
                         conflicts.append({
                             "title": title, "path": path,
                             "row_id": it.get("row_id"),
-                            "why": "同一個專案裡 #%s 現在是「%s」—— 專案樹被改過"
+                            "why": "in this project #%s is now '%s' - the project tree was edited"
                                    % (it.get("row_id"),
                                       str(cand.get("title") or "")[:40])})
                         continue
@@ -730,16 +739,16 @@ class ComBackend(AcquaBackend):
                 if len(fixed) == 1:
                     hit = fixed[0]
                     if occ is not None and int(fixed[0].get("occ") or 0) != int(occ):
-                        how = ("路徑+名稱+鄰居(序號 %s→%s,已自動校正)"
+                        how = ("path+name+neighbours (position %s→%s, corrected)"
                                % (occ, fixed[0].get("occ")))
                         corrected.append({
                             "title": title, "path": path,
                             "from_occ": occ, "to_occ": fixed[0].get("occ"),
                             "row_id": fixed[0].get("row_id")})
                     else:
-                        how = "路徑+名稱+鄰居"
+                        how = "path+name+neighbours"
                         if not same_ctx:
-                            how += "(跨專案結構對應)"
+                            how += " (cross-project structure match)"
 
             # ② 序號:跨專案時唯一能用的身分鍵。
             #
@@ -749,35 +758,35 @@ class ComBackend(AcquaBackend):
             if hit is None and occ is not None:
                 hit = by_exact.get((path, title, int(occ)))
                 if hit is not None:
-                    how = "路徑+名稱+序號"
+                    how = "path+name+position"
                     if same_ctx:
                         # 同專案但 row_id 不見了 —— 本來就該提高警覺
                         sure = False
-                        how += ("(原本的 row_id 不在了,而且結構已變動)"
-                                if tree_changed else "(原本的 row_id 不在了)")
+                        how += (" (the saved row_id is gone and the tree changed)"
+                                if tree_changed else " (the saved row_id is gone)")
                     else:
-                        how += "(跨專案結構對應)"
+                        how += " (cross-project structure match)"
 
             # ③ 舊計畫沒存序號。這組只有一個就沒有歧義
             if hit is None:
                 cands = by_key.get((path, title)) or []
                 if len(cands) == 1:
-                    hit, how = cands[0], "路徑+名稱"
+                    hit, how = cands[0], "path+name"
                 elif len(cands) > 1:
                     ambiguous.append({"title": title, "path": path,
                                       "count": len(cands),
-                                      "why": "同路徑同名有多筆,而這個計畫沒有存序號"})
+                                      "why": "several items share this path and name, and the plan has no position saved"})
                     continue
 
             # ④ 路徑對不上(專案結構動過)—— 退回只比名稱
             if hit is None:
                 cands = by_title.get(title) or []
                 if len(cands) == 1:
-                    hit, how, sure = cands[0], "名稱", False
+                    hit, how, sure = cands[0], "name", False
                 elif len(cands) > 1:
                     ambiguous.append({"title": title, "path": path,
                                       "count": len(cands),
-                                      "why": "路徑對不上,而同名有多筆"})
+                                      "why": "the path does not match and several items have this name"})
                     continue
 
             if hit is None:
@@ -791,7 +800,7 @@ class ComBackend(AcquaBackend):
                     and int(want_type) >= 0 and int(got_type) != int(want_type)):
                 conflicts.append({
                     "title": title, "path": path, "row_id": hit.get("row_id"),
-                    "why": "型別對不上(計畫記的是 %s,對到的是 %s)"
+                    "why": "type mismatch (the plan has %s, the match is %s)"
                            % (want_type, got_type)})
                 continue
 
@@ -804,32 +813,32 @@ class ComBackend(AcquaBackend):
                              "src": src})
 
         unsure = [x for x in resolved if not x["confident"]]
-        cross = sum(1 for x in resolved if "跨專案" in x["matched_by"])
+        cross = sum(1 for x in resolved if "cross-project" in x["matched_by"])
 
         if corrected:
             self.state.log(
-                "已自動校正 %d 項:序號位移了,但靠前後鄰居找回原本那一筆"
+                "Corrected %d item(s): their position shifted, the neighbours found the original"
                 % len(corrected))
             for c in corrected[:5]:
-                self.state.log("    %s(序號 %s → %s)"
+                self.state.log("    %s (position %s → %s)"
                                % (c["title"][:40], c["from_occ"], c["to_occ"]))
 
         if same_ctx and tree_changed:
             self.state.log(
-                "⚠️ 專案樹跟這個計畫存檔時不一樣了 —— "
-                "有測項被增刪或搬動過", "warn")
+                "⚠️ The project tree changed since this plan was saved - "
+                "items were added, removed or moved", "warn")
         if unsure:
             self.state.log(
-                "⚠️ 其中 %d 項是靠序號或名稱勉強對上的 —— "
-                "序號依樹狀順序,樹改過就可能位移到別的測項" % len(unsure), "warn")
+                "⚠️ %d item(s) matched only by position or name - "
+                "positions follow the tree order and shift when the tree is edited" % len(unsure), "warn")
         if cross:
             self.state.log(
-                "%d 項是跨專案的結構對應(路徑+名稱+序號)—— "
-                "不是同一筆資料的身分證明" % cross)
+                "%d item(s) are cross-project structure matches (path+name+position) - "
+                "not proof that it is the same record" % cross)
 
         self.state.log(
-            "[計畫] 對應 %d 項:成功 %d(其中 %d 項要確認)・ "
-            "找不到 %d ・ 無法分辨 %d ・ 衝突 %d"
+            "[plan] matched %d item(s): found %d (%d to check) · "
+            "missing %d · ambiguous %d · conflicting %d"
             % (len(items or []), len(resolved), len(unsure),
                len(missing), len(ambiguous), len(conflicts)),
             "info" if not (missing or ambiguous or conflicts or unsure) else "warn")
@@ -860,10 +869,10 @@ class ComBackend(AcquaBackend):
         from .sqlcat import _SCHEMA
         want = [int(r) for r in row_ids]
         if not want:
-            raise RuntimeError("沒有指定要跑的測項")
+            raise RuntimeError("No items given to run")
         pid = self._project_id()
         if pid is None:
-            raise RuntimeError("讀不到目前專案的 idProject,無法驗證測項歸屬")
+            raise RuntimeError("Cannot read the open project's idProject - cannot check the items belong to it")
         rows = self._catalog().query(
             "SELECT idTreeItem FROM %s.TreeItems WHERE rProject = %d "
             "AND idTreeItem IN (%s)"
@@ -872,8 +881,8 @@ class ComBackend(AcquaBackend):
         bad = [x for x in want if x not in have]
         if bad:
             raise RuntimeError(
-                "有 %d 筆測項不屬於目前的專案「%s」(%s)。前幾筆:%s。"
-                "請重新載入測項後再跑。"
+                "%d item(s) do not belong to the open project '%s' (%s). First ones: %s. "
+                "Reload the items and run again."
                 % (len(bad), self.state.open_project, self.state.database,
                    ", ".join(str(x) for x in bad[:5])))
 
@@ -894,12 +903,12 @@ class ComBackend(AcquaBackend):
         from .sqlcat import SqlCatalog
         srv, db = self.state.server, self.state.database
         if self.sql is not None and (self.sql.server, self.sql.database) != (srv, db):
-            self.state.log(f"[SQL] 資料庫已換成 {db},目錄重新連線", "warn")
+            self.state.log(f"[SQL] the database is now {db} - reconnecting the catalog", "warn")
             self.sql = None
         if self.sql is None:
             cat = SqlCatalog(self.state)
             if not cat.connect(srv, db):
-                raise RuntimeError("SQL 目錄連線失敗")
+                raise RuntimeError("Could not connect the SQL catalog")
             self.sql = cat
         return self.sql
 
@@ -915,7 +924,7 @@ class ComBackend(AcquaBackend):
         備援仍保留 FindFirstSMD —— 但只在 SQL 不可用且使用者有給搜尋字串時有意義。
         """
         if self.project is None:
-            raise RuntimeError("尚未開啟專案")
+            raise RuntimeError("No project is open")
 
         try:
             smds = self._catalog().list_smds(
@@ -930,19 +939,19 @@ class ComBackend(AcquaBackend):
             n_script = sum(1 for s in smds if s["kind"] == "script")
             if n_man or n_script:
                 self.state.log(
-                    f"讀了 {len(self.script_reasons or {})} 個腳本測項的原始碼:"
-                    f"{n_man} 個會開視窗等人(自動勾選不勾),{n_script} 個不會")
-            self.state.log(f"[SQL] 列出 {len(smds)} 個 SMD")
+                    f"Read the source of {len(self.script_reasons or {})} script item(s): "
+                    f"{n_man} open a window and wait (not auto-ticked), {n_script} do not")
+            self.state.log(f"[SQL] listed {len(smds)} SMD(s)")
 
             need = self._catalog().missing_reference_files(smds)
             if need:
                 total = sum(len(x["smds"]) for x in need)
                 self.state.log(
-                    f"⚠️ 其中 {total} 個測項需要外部參考檔("
+                    f"⚠️ {total} item(s) need external reference files ("
                     + ", ".join(x["ref_file"] for x in need[:4])
                     + (" …" if len(need) > 4 else "") + ")", "warn")
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"[SQL] 列舉失敗,改用 FindFirstSMD 備援:{exc}", "warn")
+            self.state.log(f"[SQL] listing failed, falling back to FindFirstSMD: {exc}", "warn")
             smds = self._list_smds_via_find(search)
 
         self.state.set(smds=smds)
@@ -957,7 +966,7 @@ class ComBackend(AcquaBackend):
            所以這條路做不出勾選清單,只能在「已知關鍵字」時當退路。
         """
         if not search:
-            self.state.log("FindFirstSMD 備援需要搜尋字串(空字串會回傳 0 個)", "error")
+            self.state.log("The FindFirstSMD fallback needs a search text (an empty one returns nothing)", "error")
             return []
 
         smds, seen = [], set()
@@ -974,7 +983,7 @@ class ComBackend(AcquaBackend):
             row_id = self.project.FindNextSMD()
             guard += 1
             if guard > 5000:
-                self.state.log("SMD 列舉超過 5000 筆,強制中斷", "warn")
+                self.state.log("More than 5000 SMDs - stopped listing", "warn")
                 break
         return smds
 
@@ -986,7 +995,7 @@ class ComBackend(AcquaBackend):
             latest_only=latest_only, smd_row_ids=smd_row_ids)
         self.state.set(values=rows)
         n = sum(len(r["values"]) for r in rows)
-        self.state.log(f"[SQL] 讀到 {len(rows)} 筆結果、共 {n} 個數值")
+        self.state.log(f"[SQL] read {len(rows)} result(s), {n} value(s)")
         return rows
 
     def create_report(self, output_path, selection_type, result_index=0,
@@ -1006,7 +1015,7 @@ class ComBackend(AcquaBackend):
         import os
 
         if self.project is None or self.mo is None:
-            raise RuntimeError("尚未開啟專案或選定量測物件")
+            raise RuntimeError("No project open or no measurement object selected")
 
         # 先確認有結果 —— 沒有結果時 ACQUA 常常安靜地產出空檔或什麼都不做
         try:
@@ -1015,13 +1024,13 @@ class ComBackend(AcquaBackend):
                 mo_title=self.state.measurement_object, latest_only=True)
             if not res:
                 raise RuntimeError(
-                    f"量測物件「{self.state.measurement_object}」目前沒有任何結果,"
-                    "產出的報告會是空的。請先跑過量測。")
-            self.state.log(f"確認有 {len(res)} 筆結果可出報告")
+                    f"The measurement object '{self.state.measurement_object}' has no results yet - "
+                    "the report would be empty. Run the measurements first.")
+            self.state.log(f"{len(res)} result(s) available for the report")
         except RuntimeError:
             raise
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"結果檢查略過({exc})", "warn")
+            self.state.log(f"Skipped the result check ({exc})", "warn")
 
         out_dir = os.path.dirname(output_path)
         if out_dir:
@@ -1031,17 +1040,17 @@ class ComBackend(AcquaBackend):
                 os.unlink(output_path)      # 先刪掉舊的,才能靠「檔案出現」判斷完成
             except OSError as exc:
                 raise RuntimeError(
-                    f"舊報告檔刪不掉,可能正被 Word 開著:{output_path}") from exc
+                    f"Cannot delete the old report - is it open in Word? {output_path}") from exc
 
         # 把報告產生器藏起來,避免 Word 跳到最前面搶走鍵盤
         try:
             rg = self.app.ReportGenerator
             rg.Visible = False
-            self.state.log("已將報告產生器設為隱藏")
+            self.state.log("Report generator set to hidden")
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"無法設定報告產生器可見性({exc}),繼續", "warn")
+            self.state.log(f"Could not hide the report generator ({exc}) - continuing", "warn")
 
-        self.state.log(f"產生報告中…(selection_type={selection_type})")
+        self.state.log(f"Writing the report … (selection_type={selection_type})")
         self.project.CreateReportForMO(self.mo.RowID, int(selection_type),
                                        output_path, int(result_index))
 
@@ -1057,19 +1066,19 @@ class ComBackend(AcquaBackend):
             if size > 0 and size == last_size:
                 stable += 1
                 if stable >= 3:
-                    self.state.log(f"報告完成:{output_path}({size:,} bytes)")
+                    self.state.log(f"Report done: {output_path} ({size:,} bytes)")
                     return output_path
             else:
                 stable = 0
             last_size = size
 
         if os.path.exists(output_path):
-            self.state.log(f"⚠️ 報告檔已存在但大小仍在變動,可能還沒寫完:{output_path}",
+            self.state.log(f"⚠️ The report file exists but is still growing - it may not be finished: {output_path}",
                            "warn")
             return output_path
         raise TimeoutError(
-            f"等了 {settle_timeout} 秒仍沒看到報告檔。"
-            "請切到 ACQUA / Word 視窗看看有沒有跳出對話框。")
+            f"No report file after {settle_timeout} s. "
+            "Check ACQUA / Word for a dialog waiting for an answer.")
 
     # ── ⭐ 混合模式:變數驅動 ────────────────────────
     def _variables(self):
@@ -1085,7 +1094,7 @@ class ComBackend(AcquaBackend):
            而且 StartSingleMeasurement 逐項送也會評估(見 condeval.run_check)。
         """
         if self.project is None:
-            raise RuntimeError("尚未開啟專案")
+            raise RuntimeError("No project is open")
         me = self.project.MeasurementEngine
         return me.UsedVariables
 
@@ -1105,7 +1114,7 @@ class ComBackend(AcquaBackend):
                     "comment": str(getattr(v, "Comment", "") or ""),
                 })
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"讀取變數失敗:{exc}", "error")
+            self.state.log(f"Could not read the variables: {exc}", "error")
         self.state.set(variables=out)
         return out
 
@@ -1141,16 +1150,16 @@ class ComBackend(AcquaBackend):
                 v.State = EVariableState.USER_DEFINED
                 v.Comment = "set by automation"
                 n += 1
-                self.state.log(f"  變數 {name} = {value!r}")
+                self.state.log(f"  variable {name} = {value!r}")
             except Exception as exc:                        # noqa: BLE001
-                self.state.log(f"  ✗ 設定變數 {name} 失敗:{exc}", "error")
+                self.state.log(f"  ✗ could not set the variable {name}: {exc}", "error")
 
         try:
             vs.Save()
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"變數 Save() 失敗:{exc}", "warn")
+            self.state.log(f"Variables Save() failed: {exc}", "warn")
 
-        self.state.log(f"已寫入 {n} 個變數")
+        self.state.log(f"Wrote {n} variable(s)")
         self.list_variables()
         return n
 
@@ -1174,13 +1183,13 @@ class ComBackend(AcquaBackend):
             if name in names:
                 vs.Delete(i)
                 n += 1
-                self.state.log(f"  刪掉變數 {name}")
+                self.state.log(f"  deleted the variable {name}")
             else:
                 i += 1
         try:
             vs.Save()
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"變數 Save() 失敗:{exc}", "warn")
+            self.state.log(f"Variables Save() failed: {exc}", "warn")
         self.list_variables()
         return n
 
@@ -1224,9 +1233,9 @@ class ComBackend(AcquaBackend):
             "sample_skipped": list(gone.values())[:40],
         })
         self.state.log(
-            f"[預測] {len(run_ids)}/{len(smds)} 個測項會執行"
-            + (f",排除 {len(manual_hits)} 個需人工操作的" if manual_hits else "")
-            + (f",{len(unsure)} 個要用量測值、事前判斷不了" if unsure else ""))
+            f"[prediction] {len(run_ids)}/{len(smds)} item(s) will run"
+            + (f", {len(manual_hits)} excluded because they need a person" if manual_hits else "")
+            + (f", {len(unsure)} depend on measured values and cannot be predicted" if unsure else ""))
         return {"will_run": run_ids, "skipped": list(gone.values()),
                 "total_smds": len(smds)}
 
@@ -1292,7 +1301,7 @@ class ComBackend(AcquaBackend):
             self.pump()
             time.sleep(0.05)
             if time.monotonic() > deadline:
-                self.state.log(f"    ✗ 等待 {timeout:.0f} 秒逾時:{title}", "error")
+                self.state.log(f"    ✗ timed out after {timeout:.0f} s: {title}", "error")
                 return False
 
         # 收尾:確定 ACQUA 真的閒了才讓呼叫端送下一筆。
@@ -1310,7 +1319,7 @@ class ComBackend(AcquaBackend):
     def _sample_hw(self):
         """量測中取樣一次硬體條件,新的問題加進 _hw_issues。不丟例外。"""
         from . import labcore
-        with best_effort("量測中檢查硬體條件(labCORE)"):
+        with best_effort("check the hardware conditions during the measurement (labCORE)"):
             for issue in labcore.condition_issues():
                 if issue not in self._hw_issues:
                     self._hw_issues.append(issue)
@@ -1372,7 +1381,7 @@ class ComBackend(AcquaBackend):
     # 那條路沒辦法排除任何項目,互動精靈一定會跳出來等人(見 README)。
     def _begin_batch(self, row_ids, comment):
         if self.project is None or self.mo is None:
-            raise RuntimeError("尚未開啟專案或選定量測物件")
+            raise RuntimeError("No project open or no measurement object selected")
         # ⭐ 最後一道閘 —— 理由見 acqua/context.py。
         #    寧可在這裡明白擋下,也不要讓它安靜地跑到別的專案的測項。
         self._assert_rows_in_project(row_ids)
@@ -1426,7 +1435,7 @@ class ComBackend(AcquaBackend):
             # 送出前資料庫裡最新的那一筆 —— 沒收到結果事件時拿來比對
             watermark = self._db_watermark(smd["row_id"])
             if not self._send(smd, batch):
-                self.state.log("    ✗ ACQUA 持續忙碌,跳過這一筆", "error")
+                self.state.log("    ✗ ACQUA stays busy - skipping this item", "error")
                 self._record(smd["row_id"], smd["title"], EMEResult.BUSY, "ours")
                 return False
 
@@ -1440,13 +1449,13 @@ class ComBackend(AcquaBackend):
                 waiting = [w["title"] for w in (self._watcher.snapshot()
                                                 if self._watcher else [])]
                 self.state.log(
-                    f"■ ACQUA 等了 {timeout:.0f} 秒還在「{smd['title']}」上"
-                    + (f"(有視窗在等人:{'、'.join(waiting)})" if waiting else "")
-                    + f" —— 後面 {total - index - 1} 筆不送了。請到 ACQUA 處理後重跑",
+                    f"■ ACQUA is still on '{smd['title']}' after {timeout:.0f} s"
+                    + (f" (windows waiting: {', '.join(waiting)})" if waiting else "")
+                    + f" - the remaining {total - index - 1} item(s) are not sent. Sort ACQUA out and run again",
                     "error")
                 return True
         except Exception as exc:                    # noqa: BLE001 — 記成這一筆的錯誤,整批繼續
-            self.state.log(f"    ✗ 這一筆出錯:{self._explain_com_error(exc)}", "error")
+            self.state.log(f"    ✗ this item failed: {self._explain_com_error(exc)}", "error")
             self._record(smd["row_id"], smd["title"], EMEResult.EXCEPTION, "ours")
         return False
 
@@ -1462,8 +1471,8 @@ class ComBackend(AcquaBackend):
             except Exception as exc:                # noqa: BLE001 — 只吞 busy,其他照丟
                 if "busy" not in str(exc).lower():
                     raise
-                self.state.log(f"    ACQUA 還在忙,等它閒下來再重送"
-                               f"({attempt + 1}/{self._SEND_ATTEMPTS})", "warn")
+                self.state.log(f"    ACQUA is busy - resending when it is free"
+                               f" ({attempt + 1}/{self._SEND_ATTEMPTS})", "warn")
                 self._settle(need=1.5, limit=20.0)
         return False
 
@@ -1472,21 +1481,21 @@ class ComBackend(AcquaBackend):
         ACQUA 真的存了一筆新結果,就照它的判定記。"""
         code = self._db_result_after(smd["row_id"], watermark)
         if code is not None:
-            self.state.log("    沒收到結果事件,但資料庫裡有這一筆的新結果 —— 照資料庫記", "warn")
+            self.state.log("    no result event, but the database has a new result for this item - using it", "warn")
             self._record(smd["row_id"], smd["title"], code, "sql")
             return
         # 真的沒有結果:被取消、純文件的 Info、或卡住。原因看上面 ACQUA 自己的訊息。
         # ⚠️ 不能算通過 —— 「沒有結果」是「不知道」
         # (以前記成 passed=True,2026-08-21 那批虛高 28 筆)。
-        self.state.log("    → ACQUA 沒有回報結果,資料庫也沒有新的一筆 —— 這一筆沒有量到", "warn")
+        self.state.log("    → ACQUA reported no result and the database has none - this item was not measured", "warn")
         self._record(smd["row_id"], smd["title"], EMEResult.NO_RESULT, "ours")
 
     def _start_watcher(self):
         """啟動視窗監看器:跑的期間自動處理 ACQUA 跳出來的對話框,見 acqua/winwatch.py。"""
         try:
-            from .winwatch import DEFAULT_RULES, WindowWatcher
+            from .winwatch import DEFAULT_RULES, WindowWatcher, english
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"視窗監看器載入失敗:{exc}", "warn")
+            self.state.log(f"Could not load the window watcher: {exc}", "warn")
             return None
 
         rules = self.config.get("blocking_windows") or DEFAULT_RULES
@@ -1500,19 +1509,30 @@ class ComBackend(AcquaBackend):
             first = pending[0] if pending else None
             self.state.set(blocking_window=None if first is None else {
                 "hwnd": first["hwnd"], "cls": first["cls"],
-                "title": first["title"], "buttons": first.get("buttons") or [],
+                "title": english(first["title"]),
+                # 按的是原文(label),畫面顯示英文(text)
+                "buttons": [{"label": b, "text": english(b)} for b in first.get("buttons") or []],
                 "message": first.get("message", ""), "waiting": len(pending),
+                # 沒人回答幾秒後自己收、按哪顆 —— 畫面倒數,免得「叫我處理、它又自己關」
+                "closes_in": first.get("grace"),
+                "dismiss_with": english(first.get("dismiss_with") or "") or "close",
             })
 
         def on_give_up(info):
             self._note_window(info, how=(
-                f"沒人回答,已自動按「{info['pressed']}」" if info.get("pressed")
-                else "沒人回答,已自動關閉"))
+                f"nobody answered, pressed {english(info['pressed'])!r} automatically"
+                if info.get("pressed") else "nobody answered, closed automatically"))
 
-        grace = self.config.get("run", {}).get("unanswered_window_sec", 60)
+        def on_notice(info):
+            # 只有一顆按鈕、已經按掉了。ⓘ 通知(例如腳本的「Saved Delays」)不算問題
+            if info.get("icon") == "info":
+                return
+            self._note_window(info, how=f"only one button, pressed {english(info['pressed'])!r}")
+
+        grace = self.config.get("run", {}).get("unanswered_window_sec", 15)
         w = WindowWatcher(rules=rules, log=self.state.log, on_change=on_change,
                           ask_grace=None if grace is None else float(grace),
-                          on_give_up=on_give_up)
+                          on_give_up=on_give_up, on_notice=on_notice)
         self._watcher = w
         return w.start()
 
@@ -1525,11 +1545,11 @@ class ComBackend(AcquaBackend):
         """
         w = getattr(self, "_watcher", None)
         if not w:
-            self.state.log("沒有正在運作的視窗監看器,無法回覆", "warn")
+            self.state.log("No window watcher is running - cannot answer", "warn")
             return False
         ok = w.answer(int(hwnd), action)        # 畫面由 on_change 更新
         if ok:
-            self._note_window({"hwnd": int(hwnd)}, how=f"網頁上回答:{action}")
+            self._note_window({"hwnd": int(hwnd)}, how=f"answered on the web page: {_english_action(action)}")
         return ok
 
     def _note_window(self, info, how=None):
@@ -1545,10 +1565,11 @@ class ComBackend(AcquaBackend):
             if entry is None:
                 if not info.get("title"):
                     return                          # 不是這一筆記過的視窗
+                from .winwatch import english
                 entry = self._window_issues[hwnd] = {
-                    "title": info["title"],
+                    "title": english(info["title"]),
                     "message": " ".join((info.get("message") or "").split())[:160],
-                    "how": "在 ACQUA 被關掉"}
+                    "how": "closed in ACQUA"}
             if how:
                 entry["how"] = how
 
@@ -1556,7 +1577,7 @@ class ComBackend(AcquaBackend):
         """這一筆的 window_warn 字串;沒有要人處理的視窗回 ""。"""
         with self._window_lock:
             items = list(self._window_issues.values())
-        return "; ".join(f"[{e['title']}] {e['message']}".strip() + f"({e['how']})"
+        return "; ".join(f"[{e['title']}] {e['message']}".strip() + f" ({e['how']})"
                          for e in items)
 
     def active_hardware_setting(self):
@@ -1577,9 +1598,9 @@ class ComBackend(AcquaBackend):
     def set_mic_power(self, pair):
         from . import labcore
         st = labcore.set_pair(pair)
-        self.state.log("麥克風供電切到 %s（%s)"
+        self.state.log("Microphone power: %s (%s)"
                        % (labcore.PAIR_LABELS.get(pair, pair),
-                          "成功" if st.get("applied") else "沒生效"),
+                          "applied" if st.get("applied") else "NOT applied"),
                        "info" if st.get("applied") else "warn")
         return st
 
@@ -1603,14 +1624,14 @@ class ComBackend(AcquaBackend):
             self.state.set(hardware_settings=out, hardware_active=active)
             return out
         except Exception as exc:                            # noqa: BLE001
-            self.state.log(f"讀硬體設定失敗:{exc}", "warn")
+            self.state.log(f"Could not read the hardware settings: {exc}", "warn")
             return []
 
     def set_hardware_setting(self, name):
         """切換硬體設定。ISettings.ActiveSetting 可寫,已實測。"""
         S = self.project.MeasurementEngine.HardwareConfig.Settings
         S.ActiveSetting = str(name)
-        self.state.log(f"硬體設定已切換為:{name}")
+        self.state.log(f"Hardware setting switched to {name}")
         return self.list_hardware_settings()
 
 

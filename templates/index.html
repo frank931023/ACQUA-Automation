@@ -754,7 +754,7 @@ $('#btn-connect').onclick = async () => {
   if (!s.ok) return;
   if (s.restored) {
     addLog('Restored previous setup: ' + (s.steps || []).filter(x => x.ok)
-             .map(x => x.name).join('、'));
+             .map(x => x.name).join(', '));
     (s.steps || []).filter(x => !x.ok).forEach(x =>
       addLog(`Restore step "${x.name}" failed: ${x.detail || ''}`, 'warn'));
   } else if (s.note) {

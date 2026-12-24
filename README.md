@@ -250,9 +250,15 @@ ByRef 回傳在 pywin32 下**送不到 ACQUA**。所以 `acqua/winwatch.py` 直�
 不該在全自動裡跑。視窗**一跳出來**這一筆就標成 `window_warn`(判定照 ACQUA 的記),
 內容寫視窗說了什麼、最後怎麼收的(網頁上回答 / 在 ACQUA 被關掉 / 自動收掉)。
 
-有人在旁邊就在網頁上回答(跟以前一樣);等滿 `run.unanswered_window_sec`(預設 60 秒)
-沒人回答,監看器把內容記進 log,按最不往前推的那顆:**取消 > 關閉 > 確定**,都沒有就關窗
-(逐項送,所以「取消」只影響這一筆),整批繼續。
+有人在旁邊就在網頁上回答(網頁會倒數「N 秒後自己按 X」);等滿 `run.unanswered_window_sec`
+(預設 15 秒)沒人回答,監看器把內容記進 log,按最不往前推的那顆:**取消 > 關閉 > 確定**,
+都沒有就關窗(逐項送,所以「取消」只影響這一筆),整批繼續。
+
+**只有一顆按鈕的標準對話框(`#32770`)不等人**:沒得選,等也沒用 —— 記內容、馬上按。
+是不是問題看圖示:ⓘ 通知(例如腳本的「Saved Delays」)不標;⚠ / ✖ / 認不出來的標
+`window_warn`。圖示是拿 `imageres.dll` 的標準圖示逐像素比對(2026-12-24 對真的
+MessageBoxW 驗過四種)。網頁與 log 一律英文:ACQUA 的「确定 / 错误 / 警告」顯示成
+OK / Error / Warning,按的仍是原文。
 
 按按鈕一律**確認視窗真的消失**才算按到:ACQUA 不在前景時 `BM_CLICK` 會安靜地沒效果
 (2026-12-23 實機),沒消失就改送 `WM_COMMAND`;還是在就當作沒按到(改問人 / 再等一輪)。
@@ -555,7 +561,7 @@ MCC 那邊要有同名的擺位。API(兩個方向)見 [docs/MCC_MOTION_API.md](
 | 條件要用的量測值 | 例如 `Lvl_CodedUS_MAX`,由前面的測項算出來。開跑前只能警告,同一批沒有產生它的測項時,ACQUA 會開「Variable … does not exist」等人 |
 | 中止擋不住在途的那一筆 | 中止是「不送下一筆」。只剩一筆在跑時按下去會等它跑完 |
 | 硬體條件不對只標記不擋 | 量測中會抓到(見 SOP),標成 `hw_warn`,但**不會中止**:閒置時的接線不是量測時的接線,開跑前沒辦法事先判斷;要擋只能在量測已經開始之後 |
-| 過夜沒人回答的對話框 | 等 `unanswered_window_sec`(60 秒)後自動收掉(取消 > 關閉 > 確定),整批繼續;那一筆一跳出視窗就標了 `window_warn`。收掉之後 ACQUA 怎麼處理那一筆(存不存結果、存什麼)由 ACQUA 決定,所以只標記不改判定 |
+| 過夜沒人回答的對話框 | 只有一顆按鈕的馬上按;其他等 `unanswered_window_sec`(15 秒)後自動收掉(取消 > 關閉 > 確定),整批繼續;那一筆一跳出視窗就標了 `window_warn`。收掉之後 ACQUA 怎麼處理那一筆(存不存結果、存什麼)由 ACQUA 決定,所以只標記不改判定 |
 
 ---
 
@@ -649,7 +655,7 @@ ACQUA 照樣回報 `PASS`,資料卻是廢的。更危險的是載入 `Teams_cham
 ```bash
 # 不需要 ACQUA、資料庫或服務 —— 不碰任何設備、不碰真的資料
 .venv\Scripts\python.exe tools\quality.py          # ⭐ 全部:編譯 / 相依 / lint / 型別 / 盤點 / 測試 / 覆蓋率
-.venv\Scripts\python.exe -m pytest                 # 只跑測試(485 個)
+.venv\Scripts\python.exe -m pytest                 # 只跑測試(498 個)
 .venv\Scripts\python.exe tools\check_context.py    # 上下文一致性(quality.py 也會跑)
 .venv\Scripts\python.exe tools\check_ui.py         # 前端與路由的機械化盤點(quality.py 也會跑)
 

@@ -228,9 +228,19 @@ def test_rename_keeps_hardware_and_switches(client):
          {"switches": [{"index": 1, "setup_id": "RR_2m3"}]})
     call(client, "POST", "/acqua/api/plans/%s/hardware" % p["id"],
          {"hardware": {"Speakerphone Certification / General": "Teams_chamber_v5"}})
-    call(client, "POST", "/acqua/api/plans/" + p["id"], {"title": "renamed"})
+    before = call(client, "GET", "/acqua/api/plans/" + p["id"])[1]["plan"]
+    b = call(client, "POST", "/acqua/api/plans/" + p["id"],
+             {"title": "  renamed ", "description": " overnight check "})[1]
+    assert any(x["id"] == p["id"] and x["title"] == "renamed" for x in b["plans"])   # 清單跟著變
     d = call(client, "GET", "/acqua/api/plans/" + p["id"])[1]["plan"]
-    assert d["title"] == "renamed" and d["hardware"] and d["items"][1]["setup"]["id"] == "RR_2m3"
+    assert d["title"] == "renamed" and d["description"] == "overnight check"
+    assert d["hardware"] and d["items"][1]["setup"]["id"] == "RR_2m3"
+    assert d["variables"] == before["variables"] and d["source"] == before["source"]
+    assert d["created"] == before["created"]
+    # 只改說明:名稱不動
+    call(client, "POST", "/acqua/api/plans/" + p["id"], {"description": ""})
+    d = call(client, "GET", "/acqua/api/plans/" + p["id"])[1]["plan"]
+    assert d["title"] == "renamed" and d["description"] == ""
 
 
 @pytest.mark.parametrize("switches,why", [

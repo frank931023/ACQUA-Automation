@@ -78,6 +78,16 @@ ACQUA 跑到某些測項會開視窗等人操作。依**在一筆量測裡的角
 ACQUA 關掉,只看「自動收掉」的話那一筆就漏標了。
 ask_grace=None 時不自動收(舊行為,只問人)。
 
+只有一顆按鈕 → 沒得選,不等人(2026-12-24)
+───────────────────────────────────────────
+標準對話框(#32770)只有一顆按鈕(「确定」)時,沒有任何要人決定的事,等寬限只是
+白等。2026-12-24 實機:沒接 DUT,「Delay < 0, can't compensate delay.」一晚跳二十幾次,
+每次等滿 60 秒。現在:記內容 → 馬上按 → on_notice(info)。
+**是不是問題看圖示**(dialog_icon):ⓘ 是通知(腳本的「Saved Delays」)不標;
+⚠ / ✖ / 認不出來的都標成這一筆有問題。有兩顆以上按鈕(或不是標準對話框)的
+照上面等寬限。網頁與 log 一律英文:標準字(确定 / 错误 / 警告…)經 english() 換掉,
+按的仍是原文。
+
 規則放在 config.json 的 blocking_windows,之後冒出新的對話框加一行即可。
 按鈕可以給多個候選字(不同語言的 ACQUA),依序找第一個存在的。
 """
@@ -90,6 +100,7 @@ import time
 from .errors import best_effort
 
 try:
+    import win32api
     import win32con
     import win32gui
     import win32process
@@ -109,27 +120,27 @@ NEVER_CLOSE = {
 DEFAULT_RULES = [
     {"class": "TfrmDocViewer", "title": "*", "action": "click",
      "button": ["OK", "确定", "確定"],
-     "note": "量測前的提示文件 —— 按 OK 繼續量(關窗 = 取消這筆量測)"},
+     "note": "instructions shown before the measurement - OK measures (closing it cancels)"},
     {"class": "TfrmResultView", "title": "*", "action": "close",
-     "note": "量測後的結果摘要 —— 內容記進 log 後關掉,ACQUA 才會發結果事件"},
+     "note": "result summary after the measurement - logged, then closed so ACQUA reports the result"},
     {"class": "TkTopLevel", "title": "*Wizard*", "action": "ask",
-     "note": "互動精靈 —— 關掉可能等於取消,問過再說"},
+     "note": "interactive wizard - closing it may cancel, so ask first"},
     {"class": "TkTopLevel", "title": "*", "action": "ask",
-     "note": "其他 Tcl/Tk 對話框(例如 Hardware options)"},
+     "note": "other Tcl/Tk dialog (e.g. Hardware options)"},
     # 用內文分辨角色(標題只是「错误」/ "Error",跟語系有關;這句 ACQUA 沒翻譯)。
     # 實測 2026-12-20:逐項送也會評估條件,條件說不跑就開這個框,只有一顆確定。
     {"class": "#32770", "title": "*", "message": "*no relevant condition evaluated True*",
      "action": "click", "button": ["OK", "确定", "確定"],
-     "note": "ACQUA 的條件把這一筆擋下(沒有量測)。開跑前的檢查本來就會先排除"
-             "這種測項,出現代表預測漏了 —— 按確定,這一筆記成沒結果,整批繼續"},
+     "note": "ACQUA's conditions skipped this item (nothing measured). The pre-run check "
+             "should have excluded it - pressed OK, recorded as no result, the batch continues"},
     # #32770 是 Windows 標準對話框 class。實測 StartMeasurements 一開始就會跳
     # 'Missing Associations'(量測物件沒有欄位關聯),按「取消」會整批中止。
     # 一律問人 —— 自動按「Ignore」等於默許用有問題的設定往下跑。
     {"class": "#32770", "title": "*", "action": "ask",
-     "note": "ACQUA 的標準對話框 —— 內容與按鈕會一起回報"},
+     "note": "standard Windows dialog - its text and buttons are reported"},
     # 最後一道網:沒有規則的 ACQUA 表單。主視窗那幾個在 NEVER_CLOSE,不會被問。
     {"class": "Tfrm*", "title": "*", "action": "ask",
-     "note": "沒有規則的 ACQUA 視窗 —— 問人,並請在 blocking_windows 補一條規則"},
+     "note": "ACQUA window without a rule - asked; add a rule to blocking_windows"},
 ]
 
 # ACQUA 的行程名(小寫比對)
@@ -346,6 +357,89 @@ def _label(text):
     return str(text or "").replace("&", "").strip()
 
 
+#: 對話框的標準字(標題、按鈕)跟著 Windows / ACQUA 的語系走 —— 中文 Windows 上
+#: 是「确定」「错误」。網頁與 log 一律英文:認得的換成英文,不認得的(SMD 自己的
+#: 文字,例如「Saved Delays」)原樣。按鈕的**原文**仍然拿來按,這裡只管顯示。
+STD_WORDS = {
+    "确定": "OK", "確定": "OK", "取消": "Cancel", "关闭": "Close", "關閉": "Close",
+    "是": "Yes", "否": "No", "是(Y)": "Yes", "否(N)": "No", "重试": "Retry", "重試": "Retry",
+    "忽略": "Ignore", "中止": "Abort", "帮助": "Help", "說明": "Help",
+    "错误": "Error", "錯誤": "Error", "警告": "Warning", "提示": "Information",
+    "信息": "Information", "資訊": "Information", "测试结果": "Test result",
+    "測試結果": "Test result", "编辑校正变量": "Edit calibration variables",
+}
+
+
+def english(text):
+    """標準對話框字 → 英文;其他原樣(只用來顯示)。"""
+    s = str(text or "")
+    return STD_WORDS.get(_label(s), s)
+
+
+#: 標準訊息框的圖示在 imageres.dll 裡的資源編號。2026-12-24 本機實測:對自己開的
+#: MessageBoxW(MB_ICONINFORMATION / WARNING / ERROR / QUESTION)逐一比對圖示像素,
+#: 四種各自只對上一個(81 / 84 / 98 / 99)。user32 的 LoadIcon(IDI_*) 對不上 ——
+#: 訊息框用的不是那一份。
+_ICON_RES = {"info": 81, "warning": 84, "error": 98, "question": 99}
+_icon_refs: dict = {}                                   # (寬, 高) → {像素摘要: 種類}
+
+
+def _icon_digest(hicon):
+    """((寬, 高), 彩色點陣的 md5)。GetIconInfo 給的兩張點陣圖要自己刪。"""
+    import ctypes
+    import hashlib
+    ii = win32gui.GetIconInfo(hicon)
+    mask, color = ii[3].Detach(), ii[4].Detach()
+    try:
+        bm = win32gui.GetObject(color)
+        n = bm.bmWidthBytes * bm.bmHeight
+        buf = ctypes.create_string_buffer(n)
+        ctypes.windll.gdi32.GetBitmapBits(ctypes.c_void_p(color), n, buf)
+        return (bm.bmWidth, bm.bmHeight), hashlib.md5(buf.raw).hexdigest()
+    finally:
+        for h in (mask, color):
+            if h:
+                win32gui.DeleteObject(h)
+
+
+def _icon_refs_for(size):
+    if size not in _icon_refs:
+        refs = {}
+        lib = win32api.LoadLibraryEx("imageres.dll", 0, 0x2)     # LOAD_LIBRARY_AS_DATAFILE
+        for kind, rid in _ICON_RES.items():
+            with best_effort("load the %s icon" % kind):
+                ic = win32gui.LoadImage(lib, rid, win32con.IMAGE_ICON, size[0], size[1], 0)
+                refs[_icon_digest(ic)[1]] = kind
+                win32gui.DestroyIcon(ic)
+        _icon_refs[size] = refs
+    return _icon_refs[size]
+
+
+def dialog_icon(hwnd):
+    """訊息框的圖示:'info' / 'warning' / 'error' / 'question';沒有或認不出來回 ""。
+
+    用來分「通知」(ⓘ,例如腳本的「Saved Delays」)跟「出事了」(⚠ / ✖)。
+    認不出來(TaskDialog 把圖示畫在 DirectUIHWND 裡、別的 Windows 版本圖示不同)
+    一律回 "" —— 呼叫端當成有問題,寧可多標不要漏標。
+    """
+    if not _WIN32:
+        return ""
+    try:
+        for c in dialog_controls(hwnd):
+            if c["cls"].lower() != "static":
+                continue
+            if win32gui.GetWindowLong(c["hwnd"], win32con.GWL_STYLE) & 0x1F != 0x3:   # SS_ICON
+                continue
+            _ok, hicon = win32gui.SendMessageTimeout(c["hwnd"], 0x0171, 0, 0,     # STM_GETICON
+                                                     0x0002, 500)               # SMTO_ABORTIFHUNG
+            if hicon:
+                size, digest = _icon_digest(hicon)
+                return _icon_refs_for(size).get(digest, "")
+    except Exception:                                   # noqa: BLE001 — 認不出來 = ""
+        return ""
+    return ""
+
+
 #: 按下按鈕後,等對話框消失最多幾秒(每 0.1 秒看一次)
 CLICK_SETTLE_SEC = 1.5
 
@@ -458,6 +552,8 @@ class WindowWatcher:
     on_give_up(info)  收掉之後呼叫;info 帶 title / message / pressed(按了哪顆,
                       "" = 送 WM_CLOSE)。在監看執行緒上呼叫 —— 不能碰 COM
     外部用 w.answer(hwnd, "close" / "click:<按鈕>" / "ignore") 回覆。
+    on_notice(info)   只有一顆按鈕的標準對話框(沒得選 = 不用等人)按掉之後呼叫;
+                      info 帶 icon('info' = 通知,其他 = 出事了)與 pressed
     dry_run=True 時只偵測與回報,絕不真的關視窗 —— 拿來驗規則用。
     """
 
@@ -466,7 +562,7 @@ class WindowWatcher:
 
     def __init__(self, rules=None, log=None, on_change=None,
                  poll=0.4, dry_run=False, restrict_to_acqua=True,
-                 ask_grace=None, on_give_up=None):
+                 ask_grace=None, on_give_up=None, on_notice=None):
         self.rules = list(rules or DEFAULT_RULES)
         self.log = log or (lambda *_a, **_k: None)
         self.on_change = on_change
@@ -475,6 +571,7 @@ class WindowWatcher:
         self.restrict = bool(restrict_to_acqua)
         self.ask_grace = None if ask_grace is None else float(ask_grace)
         self.on_give_up = on_give_up
+        self.on_notice = on_notice
 
         self._stop = threading.Event()
         self._thread = None
@@ -489,20 +586,21 @@ class WindowWatcher:
         self.closed = []
         self.asked = []
         self.gave_up = []              # 沒人回答、自己收掉的
+        self.noticed = []              # 只有一顆按鈕、直接按掉的
 
     # ── 生命週期 ────────────────────────────────
     def start(self):
         if not _WIN32:
-            self.log("[winwatch] 沒有 pywin32,視窗監看停用", "warn")
+            self.log("[winwatch] pywin32 is missing - the window watcher is off", "warn")
             return self
         self._pids = acqua_pids() if self.restrict else set()
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, daemon=True,
                                         name="winwatch")
         self._thread.start()
-        self.log(f"[winwatch] 已啟動,監看 {len(self.rules)} 條規則"
-                 + (f",限定 ACQUA 行程 {sorted(self._pids)}" if self._pids else "")
-                 + ("(dry-run,不會真的關視窗)" if self.dry_run else ""))
+        self.log(f"[winwatch] started, {len(self.rules)} rules"
+                 + (f", ACQUA processes {sorted(self._pids)}" if self._pids else "")
+                 + (" (dry run - no window is touched)" if self.dry_run else ""))
         return self
 
     def stop(self):
@@ -535,18 +633,18 @@ class WindowWatcher:
         if action.startswith("click:"):
             label = action.split(":", 1)[1]
             ok = click_button(info["hwnd"], label)
-            self.log(f"[winwatch] {'已按下' if ok else '找不到按鈕'} {label!r}"
-                     f" @ {info['title']!r}", "info" if ok else "warn")
+            self.log(f"[winwatch] {'pressed' if ok else 'could not press'} {english(label)!r}"
+                     f" on {english(info['title'])!r}", "info" if ok else "warn")
             if not ok:                      # 沒按到 = 視窗還在等,放回去
                 with self._lock:
                     self.pending[int(hwnd)] = info
             self._changed()
             return ok
         if action == "close":
-            self._close(info, why="使用者選擇關閉")
+            self._close(info, why="closed from the web page")
             self._changed()
             return True
-        self.log(f"[winwatch] 保留視窗:{info['title']}")
+        self.log(f"[winwatch] left open: {english(info['title'])}")
         self._changed()
         return True
 
@@ -558,48 +656,49 @@ class WindowWatcher:
     # ── 內部 ────────────────────────────────────
     def _changed(self):
         if self.on_change:
-            with best_effort("通知網頁「有視窗在等人」"):
+            with best_effort("tell the web page a window is waiting"):
                 self.on_change(self.snapshot())
 
     def _note_content(self, info):
         """動手之前把視窗內容記進 log —— 結果視窗的內容就是這一筆的佐證,
         關掉之後就再也看不到了。"""
-        msg = dialog_message(info["hwnd"])
-        if msg:
-            flat = " | ".join(x.strip() for x in msg.splitlines() if x.strip())
-            self.log(f"[winwatch]   內容:{flat[:300]}")
+        flat = _flat(dialog_message(info["hwnd"]))
+        if flat:
+            self.log(f"[winwatch]   text: {flat[:300]}")
 
     def _close(self, info, why=""):
         if info["cls"] in NEVER_CLOSE:
-            self.log(f"[winwatch] 拒絕關閉主視窗 {info['cls']}", "warn")
+            self.log(f"[winwatch] refusing to close the main window {info['cls']}", "warn")
             return False
         if self.dry_run:
-            self.log(f"[winwatch] (dry-run)本來會關:[{info['cls']}] {info['title']!r}")
+            self.log(f"[winwatch] (dry run) would close [{info['cls']}] {english(info['title'])!r}")
             self.closed.append(info)
             return True
         self._note_content(info)
         try:
             win32gui.PostMessage(info["hwnd"], win32con.WM_CLOSE, 0, 0)
             self.closed.append(info)
-            self.log(f"[winwatch] 已關閉 [{info['cls']}] {info['title']!r}"
-                     + (f" —— {why}" if why else ""))
+            self.log(f"[winwatch] closed [{info['cls']}] {english(info['title'])!r}"
+                     + (f" - {why}" if why else ""))
             return True
         except Exception as exc:                        # noqa: BLE001
-            self.log(f"[winwatch] 關閉失敗 {info['title']!r}:{exc}", "warn")
+            self.log(f"[winwatch] could not close {english(info['title'])!r}: {exc}", "warn")
             return False
 
     def _click(self, win, rule):
         """規則指定要按的按鈕。按不到就改成問人 —— 不能默默放著讓它卡到逾時。"""
         label = rule.get("button") or ""
+        shown = english(label if isinstance(label, str) else (label[0] if label else ""))
         if self.dry_run:
-            self.log(f"[winwatch] (dry-run)本來會按 {label!r} @ [{win['cls']}] {win['title']!r}")
+            self.log(f"[winwatch] (dry run) would press {shown!r} on [{win['cls']}] "
+                     f"{english(win['title'])!r}")
             return True
         info = dict(win, rule=rule)
         self._note_content(info)
         ok = click_button(win["hwnd"], label) if label else False
-        self.log(f"[winwatch] {'已按下' if ok else '按不到'} {label!r}"
-                 f" @ [{win['cls']}] {win['title']!r}"
-                 + (f" —— {rule.get('note')}" if ok and rule.get("note") else ""),
+        self.log(f"[winwatch] {'pressed' if ok else 'could not press'} {shown!r}"
+                 f" on [{win['cls']}] {english(win['title'])!r}"
+                 + (f" - {rule.get('note')}" if ok and rule.get("note") else ""),
                  "info" if ok else "warn")
         return ok
 
@@ -612,10 +711,10 @@ class WindowWatcher:
                     fresh = acqua_pids()
                     if fresh and fresh != self._pids:
                         self._pids = fresh
-                        self.log(f"[winwatch] ACQUA 行程更新為 {sorted(fresh)}")
+                        self.log(f"[winwatch] ACQUA processes are now {sorted(fresh)}")
                 self._scan()
             except Exception as exc:                    # noqa: BLE001
-                self.log(f"[winwatch] 掃描出錯:{exc}", "warn")
+                self.log(f"[winwatch] scan failed: {exc}", "warn")
             n += 1
             self._stop.wait(self.poll)
 
@@ -626,8 +725,8 @@ class WindowWatcher:
         if self.restrict and not self._pids:
             if not getattr(self, "_warned_nopid", False):
                 self._warned_nopid = True
-                self.log("[winwatch] 找不到 ACQUA 行程,暫停動作"
-                         "(避免誤關其他程式的視窗)", "warn")
+                self.log("[winwatch] ACQUA process not found - doing nothing "
+                         "(so no other program's window gets closed)", "warn")
             return
         self._warned_nopid = False
 
@@ -666,21 +765,7 @@ class WindowWatcher:
                     action = "ask"
 
             if action == "ask":
-                with self._lock:
-                    if win["hwnd"] in self.pending:
-                        continue
-                    if key in self._handled:
-                        continue
-                    self._handled.add(key)
-                    info = dict(win, rule=rule, since=time.time(),
-                                buttons=dialog_buttons(win["hwnd"]),
-                                message=dialog_message(win["hwnd"]))
-                    self.pending[win["hwnd"]] = info
-                self.asked.append(info)
-                btn = ("  按鈕:" + " / ".join(info["buttons"])) if info["buttons"] else ""
-                self.log(f"[winwatch] ⏸ ACQUA 開了視窗在等人:"
-                         f"[{win['cls']}] {win['title']!r}{btn}", "warn")
-                self._changed()
+                self._ask(win, rule, key)
 
         self._give_up_unanswered()
 
@@ -697,6 +782,56 @@ class WindowWatcher:
         if gone:
             self._changed()
 
+    def _ask(self, win, rule, key):
+        """要人處理的視窗。只有一顆按鈕的標準對話框沒得選 → 直接按(_acknowledge);
+        其他放進待決清單,等 ask_grace 秒沒人回答再收(_give_up_unanswered)。"""
+        with self._lock:
+            if win["hwnd"] in self.pending or key in self._handled:
+                return
+            self._handled.add(key)
+        info = dict(win, rule=rule, since=time.time(),
+                    buttons=dialog_buttons(win["hwnd"]),
+                    message=dialog_message(win["hwnd"]))
+        if win["cls"] == "#32770" and len(info["buttons"]) == 1 and self._acknowledge(info):
+            return
+        info["dismiss_with"] = _dismiss_pick(info["buttons"])
+        info["grace"] = self.ask_grace
+        with self._lock:
+            self.pending[win["hwnd"]] = info
+        self.asked.append(info)
+        btn = ("  buttons: " + " / ".join(english(b) for b in info["buttons"])) \
+            if info["buttons"] else ""
+        wait = ("" if self.ask_grace is None else
+                f" - closes itself in {self.ask_grace:.0f} s if nobody answers")
+        self.log(f"[winwatch] ⏸ ACQUA is asking: [{win['cls']}] {english(win['title'])!r}"
+                 f"{btn}{wait}", "warn")
+        self._changed()
+
+    def _acknowledge(self, info):
+        """只有一顆按鈕 = 沒有要決定的事,等人沒有意義:記內容、馬上按掉、回報。
+
+        2026-12-24 實機:沒接 DUT 時「Delay < 0, can't compensate delay.」一晚跳二十幾次,
+        每次都等滿寬限才收,整批白等。問人只留給真的有選項的視窗。
+        按不掉回 False —— 呼叫端改成一般的問人流程(有寬限、會再試)。
+        """
+        info["icon"] = dialog_icon(info["hwnd"])
+        btn = info["buttons"][0]
+        msg = _flat(info.get("message"))
+        kind = {"info": "notice", "warning": "warning", "error": "error",
+                "question": "question"}.get(info["icon"], "message")
+        self.log(f"[winwatch] ACQUA {kind} [{info['cls']}] {english(info['title'])!r}"
+                 f"{(': ' + msg[:200]) if msg else ''} - only one button, pressed "
+                 f"{english(btn)!r}", "info" if info["icon"] == "info" else "warn")
+        ok = True if self.dry_run else click_button(info["hwnd"], btn)
+        if not ok:
+            self.log(f"[winwatch] could not press {english(btn)!r} - asking instead", "warn")
+            return False
+        done = dict(info, pressed=btn)
+        self.noticed.append(done)
+        if self.on_notice:
+            with best_effort("report a one-button window"):
+                self.on_notice(done)
+        return True
 
     def _give_up_unanswered(self):
         """問了 ask_grace 秒還沒人回答的視窗:記內容、收掉、回報(見模組說明)。"""
@@ -719,30 +854,39 @@ class WindowWatcher:
             self._changed()
 
     def _dismiss(self, info):
-        msg = " | ".join(x.strip() for x in (info.get("message") or "").splitlines()
-                         if x.strip())
-        self.log(f"[winwatch] ✗ 等了 {self.ask_grace:.0f} 秒沒人處理 [{info['cls']}] "
-                 f"{info['title']!r}{(':' + msg[:200]) if msg else ''} —— "
-                 "這一筆標成有問題,收掉視窗繼續", "warn")
-        have = [_label(b) for b in (info.get("buttons") or [])]
-        pick = next((b for b in DISMISS_BUTTONS if b in have), "")
+        msg = _flat(info.get("message"))
+        self.log(f"[winwatch] ✗ nobody answered in {self.ask_grace:.0f} s [{info['cls']}] "
+                 f"{english(info['title'])!r}{(': ' + msg[:200]) if msg else ''} - "
+                 "flagging this item and closing the window", "warn")
+        pick = _dismiss_pick(info.get("buttons"))
         if self.dry_run:
-            self.log(f"[winwatch] (dry-run)本來會按 {pick or 'WM_CLOSE'!r}")
+            self.log(f"[winwatch] (dry run) would press {english(pick) or 'WM_CLOSE'!r}")
             ok = True
         elif pick:
             ok = click_button(info["hwnd"], pick)
-            self.log(f"[winwatch] {'已按下' if ok else '按不到'} {pick!r} @ {info['title']!r}",
-                     "info" if ok else "warn")
+            self.log(f"[winwatch] {'pressed' if ok else 'could not press'} {english(pick)!r} "
+                     f"on {english(info['title'])!r}", "info" if ok else "warn")
         else:
             ok = False
         if not ok and not self.dry_run:
             pick = ""
-            self._close(info, why="沒人處理")
+            self._close(info, why="nobody answered")
         done = dict(info, pressed=pick)
         self.gave_up.append(done)
         if self.on_give_up:
-            with best_effort("回報「視窗沒人處理、已收掉」"):
+            with best_effort("report a window that nobody answered"):
                 self.on_give_up(done)
+
+
+def _flat(text):
+    """多行訊息壓成一行(log 與摘要用)。"""
+    return " | ".join(x.strip() for x in str(text or "").splitlines() if x.strip())
+
+
+def _dismiss_pick(buttons):
+    """沒人回答時要按哪顆:DISMISS_BUTTONS 裡第一顆存在的;都沒有回 ""(= WM_CLOSE)。"""
+    have = [_label(b) for b in (buttons or [])]
+    return next((b for b in DISMISS_BUTTONS if b in have), "")
 
 
 # ── 自我測試:只看不關 ──────────────────────────────
@@ -752,22 +896,22 @@ if __name__ == "__main__":                              # pragma: no cover
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
     secs = int(sys.argv[1]) if len(sys.argv) > 1 else 10
-    print("=== 目前 ACQUA 行程 ===")
+    print("=== ACQUA processes ===")
     pids = acqua_pids()
-    print("   ", sorted(pids) or "(找不到 ACQUA)")
+    print("   ", sorted(pids) or "(ACQUA not found)")
 
-    print("\n=== 目前可見視窗 ===")
+    print("\n=== Visible windows ===")
     for w in list_windows(pids or None):
         r = match_rule(w, DEFAULT_RULES)
         tag = ""
         if r:
-            tag = f"  ← 符合規則 action={r['action']}"
+            tag = f"  <- rule action={r['action']}"
             if w["cls"] in NEVER_CLOSE:
-                tag += "(但在保護名單內,不會動)"
+                tag += " (protected, never touched)"
         print("   [%-22s] %-46s%s" % (w["cls"], repr(w["title"])[:44], tag))
 
-    print(f"\n=== dry-run 監看 {secs} 秒(不會關任何視窗)===")
+    print(f"\n=== dry-run watch for {secs} s (no window is touched) ===")
     w = WindowWatcher(log=lambda m, lv="info": print("   " + m), dry_run=True)
     with w:
         time.sleep(secs)
-    print(f"\n偵測到要關的 {len(w.closed)} 個 ・ 要問人的 {len(w.asked)} 個")
+    print(f"\nwould close {len(w.closed)} · would ask {len(w.asked)} · one-button {len(w.noticed)}")

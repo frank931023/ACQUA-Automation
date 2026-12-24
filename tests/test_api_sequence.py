@@ -49,7 +49,7 @@ def test_sequence_step_with_a_setup_switch(appmod, client):
     # 沒填 MCC 位址 = 模擬:log 講出本來會送什麼,而且是在第 3 筆之前
     sent = next(i for i, t in enumerate(texts) if "POST /api/motion/jobs" in t and "Seq_A" in t)
     third = next(i for i, t in enumerate(texts) if t.startswith("[3/4]"))
-    assert sent > third - 1 and any("已就位" in t for t in texts[sent:])
+    assert sent > third - 1 and any("in position" in t for t in texts[sent:])
 
 
 def test_prepare_switches_back_to_the_plans_database(appmod, client):
@@ -59,7 +59,7 @@ def test_prepare_switches_back_to_the_plans_database(appmod, client):
     assert appmod.state.snapshot()["database"] == "MOCK_Empty"
     code, p = call(client, "POST", "/acqua/api/plans/%s/prepare" % plan["id"], {})
     assert code == 200 and p["ok"] and appmod.state.snapshot()["database"] == "MOCK_Demo"
-    assert [st["name"] for st in p["steps"]][0].startswith("切換到")
+    assert [st["name"] for st in p["steps"]][0].startswith("Switch to")
 
 
 def test_prepare_with_another_dut_and_mic_power(appmod, client):
@@ -68,7 +68,7 @@ def test_prepare_with_another_dut_and_mic_power(appmod, client):
     code, p = call(client, "POST", "/acqua/api/plans/%s/prepare" % plan["id"],
                    {"mic_power": "3-4"})
     assert code == 200 and p["ok"]
-    mic = [st for st in p["steps"] if "麥克風供電" in st["name"]]
+    mic = [st for st in p["steps"] if "Microphone power" in st["name"]]
     assert mic and mic[0]["ok"]
     assert appmod.worker.backend.mic_power()["pair"] == "3-4"   # GET 讀快取,每 5 秒才更新
 

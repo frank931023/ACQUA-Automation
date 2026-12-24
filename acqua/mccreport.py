@@ -27,10 +27,10 @@ from .errors import InvalidInput
 STATES = ("queued", "running", "done", "error", "aborted")
 _FIELDS = ("request_id", "job_id", "setup_id", "state", "error")
 _MAX = {"request_id": 64, "job_id": 64, "setup_id": 64, "state": 16, "error": 300}
-_HEADER = ("# MCC 回報紀錄\n\n"
-           "MCC 打 `POST /acqua/api/mcc/report` 的每一筆(格式見 docs/MCC_MOTION_API.md)。"
-           "只記錄,換擺位成不成功仍以輪詢結果為準。\n\n"
-           "| 收到時間 | 來源 | request_id | job_id | setup_id | state | error | 其他欄位 |\n"
+_HEADER = ("# MCC reports\n\n"
+           "Every `POST /acqua/api/mcc/report` from the MCC (format: docs/MCC_MOTION_API.md). "
+           "Logged only - whether a setup switch worked is still decided by polling.\n\n"
+           "| received | from | request_id | job_id | setup_id | state | error | other fields |\n"
            "|---|---|---|---|---|---|---|---|\n")
 
 

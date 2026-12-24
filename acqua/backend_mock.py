@@ -76,29 +76,29 @@ class MockBackend(AcquaBackend):
     # ── 生命週期 ────────────────────────────────────
     def initialize(self):
         self.state.set(backend_kind="mock")
-        self.state.log("【模擬模式】啟動中 —— 沒有連接真實的 ACQUA", "warn")
+        self.state.log("[mock] starting - not connected to a real ACQUA", "warn")
         time.sleep(0.6)
         self.state.set(acqua_ready=True)
-        self.state.log("【模擬模式】ACQUA 已就緒")
+        self.state.log("[mock] ACQUA is ready")
 
     def pump(self):
         pass    # 模擬模式沒有 COM 訊息要處理
 
     def shutdown(self):
-        self.state.log("【模擬模式】已關閉")
+        self.state.log("[mock] closed")
 
     # ── 操作 ────────────────────────────────────────
     def connect(self, server, database, win_auth, username="", password=""):
         time.sleep(0.4)
         if not database:
-            self.state.log("資料庫名稱是空的", "error")
+            self.state.log("The database name is empty", "error")
             return False
         prev = self.state.database
         self.state.set(connected=True, server=server, database=database)
-        self._reset_context("database", ("資料庫由 %s 換成 %s" % (prev, database)) if prev
-                            else ("連線至 %s" % database))
+        self._reset_context("database", ("database changed from %s to %s" % (prev, database)) if prev
+                            else ("connected to %s" % database))
         self._update_context()
-        self.state.log(f"【模擬模式】已連線 {server} / {database}")
+        self.state.log(f"[mock] connected to {server} / {database}")
         return True
 
     def list_databases(self, server=""):
@@ -109,7 +109,7 @@ class MockBackend(AcquaBackend):
              "smds": 0, "mmds": 10, "results": 0},
         ]
         self.state.set(databases=dbs)
-        self.state.log(f"【模擬模式】列出 {len(dbs)} 個資料庫")
+        self.state.log(f"[mock] listed {len(dbs)} database(s)")
         return dbs
 
     def refresh_project_groups(self):
@@ -120,11 +120,11 @@ class MockBackend(AcquaBackend):
     def open_project(self, group, project):
         time.sleep(0.5)
         if project not in _FAKE_TREE.get(group, {}):
-            raise RuntimeError(f"找不到專案:{group} / {project}")
-        self._reset_context("project", "切換專案至 %s" % project)
+            raise RuntimeError(f"Project not found: {group} / {project}")
+        self._reset_context("project", "switched project to %s" % project)
         self.state.set(open_group=group, open_project=project)
         self._update_context()
-        self.state.log(f"已開啟專案:{group} / {project}")
+        self.state.log(f"Project open: {group} / {project}")
 
     def _project_id(self):
         """模擬的 idProject:專案在假樹裡的順序(穩定、每個專案不同)。"""
@@ -137,11 +137,11 @@ class MockBackend(AcquaBackend):
         existing = self._mos.setdefault(key, ["DUT_001"])
         if title not in existing:
             if not create_if_missing:
-                raise RuntimeError(f"找不到量測物件:{title}")
+                raise RuntimeError(f"Measurement object not found: {title}")
             existing.append(title)
-            self.state.log(f"已新增量測物件:{title}")
+            self.state.log(f"Added the measurement object {title}")
         self.state.set(measurement_object=title)
-        self.state.log(f"已選定量測物件:{title}")
+        self.state.log(f"Measurement object: {title}")
 
     def write_metadata(self, props):
         for k, v in props.items():
@@ -151,7 +151,7 @@ class MockBackend(AcquaBackend):
     def list_smds(self, search=""):
         group, project = self.state.open_group, self.state.open_project
         if not project:
-            raise RuntimeError("尚未開啟專案")
+            raise RuntimeError("No project is open")
         titles = _FAKE_TREE[group][project]
         base = self._smd_cache.setdefault(
             (group, project),
@@ -223,7 +223,7 @@ class MockBackend(AcquaBackend):
         time.sleep(float(self._mock_cfg("report_seconds", 0.5)))
         with open(output_path, "w", encoding="utf-8") as f:
             f.write("MOCK REPORT - no ACQUA, no measurement data" + chr(10))
-        self.state.log(f"【模擬模式】已「產生」報告:{output_path}(selection_type={selection_type})")
+        self.state.log(f"[mock] 'wrote' the report {output_path} (selection_type={selection_type})")
         return output_path                  # 跟真機一樣回報告的實際路徑
 
     # ── ⭐ 混合模式:變數驅動 ────────────────────────
@@ -242,9 +242,9 @@ class MockBackend(AcquaBackend):
             if k.startswith("_"):
                 continue
             self._vars[k] = v
-            self.state.log(f"  變數 {k} = {v!r}")
+            self.state.log(f"  variable {k} = {v!r}")
             n += 1
-        self.state.log(f"【模擬模式】已寫入 {n} 個變數")
+        self.state.log(f"[mock] wrote {n} variable(s)")
         self.list_variables()
         return n
 
@@ -254,7 +254,7 @@ class MockBackend(AcquaBackend):
             if k in self._vars:
                 del self._vars[k]
                 n += 1
-                self.state.log(f"  刪掉變數 {k}")
+                self.state.log(f"  deleted the variable {k}")
         self.list_variables()
         return n
 
@@ -280,7 +280,7 @@ class MockBackend(AcquaBackend):
                 }],
             })
         self.state.set(values=out)
-        self.state.log(f"【模擬模式】讀到 {len(out)} 筆結果")
+        self.state.log(f"[mock] read {len(out)} result(s)")
         return out
 
     def _conditional_filter(self):
@@ -339,7 +339,7 @@ class MockBackend(AcquaBackend):
             "uncertain_items": [],
             "sample_skipped": r["skipped"][:40],
         })
-        self.state.log(f"【模擬模式】預測 {len(kept)}/{r['total_smds']} 個測項會執行")
+        self.state.log(f"[mock] prediction: {len(kept)}/{r['total_smds']} item(s) will run")
         return r
 
     # ── 麥克風供電(模擬)──────────────────────────
@@ -357,9 +357,9 @@ class MockBackend(AcquaBackend):
     def set_mic_power(self, pair):
         from . import labcore
         if pair not in labcore.PAIRS:
-            raise ValueError("不認得的通道組:%r" % pair)
+            raise ValueError("unknown channel pair %r" % pair)
         self._mic_pair = pair
-        self.state.log("【模擬模式】麥克風供電切到 %s"
+        self.state.log("[mock] microphone power %s"
                        % labcore.PAIR_LABELS[pair])
         st = self.mic_power()
         st["requested"] = pair
@@ -379,7 +379,7 @@ class MockBackend(AcquaBackend):
 
     def set_hardware_setting(self, name):
         self._hw_active = str(name)
-        self.state.log(f"【模擬模式】硬體設定切換為:{name}")
+        self.state.log(f"[mock] hardware setting switched to {name}")
         return self.list_hardware_settings()
 
     def active_hardware_setting(self):
@@ -403,5 +403,5 @@ class MockBackend(AcquaBackend):
                        for r in rows if r["Title"] == "DUT & Measurement Wizard"}
         groups, scopes = build_wizard(rows, scripts, self.config.get("wizard_scopes") or {})
         self.state.set(wizard_groups=groups, wizard_scopes=scopes)
-        self.state.log("【模擬模式】精靈 %d 題" % len(groups))
+        self.state.log("[mock] wizard: %d group(s)" % len(groups))
         return groups

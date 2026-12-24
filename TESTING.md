@@ -138,6 +138,18 @@ ACQUA 跳警告等人。流程照設計:不認得的視窗不亂按 → 等到�
 
 「要人處理的視窗」整條策略(標記 → 60 秒沒人回答自動收 → 整批繼續)在實機上都走過了。
 
+### 2026-12-24:一顆按鈕馬上按、15 秒、全英文
+
+起因:使用者跑 484 筆(MS Teams SP2,沒接 USB 裝置),「Delay < 0」跳二十幾次,每次等 60 秒;
+「Saved Delays」(腳本的通知)、「No valid license to calculate POLQA!」、「编辑校正变量」也都在等。
+
+| 驗什麼 | 怎麼驗 | 結果 |
+|---|---|---|
+| 一顆按鈕馬上按、圖示分通知 / 出事 | 自己開 4 個真的 `MessageBoxW`(ⓘ「Saved Delays」、⚠「警告」、✖「错误」、是/否/取消「Missing Associations」),真的 `WindowWatcher` 只看那個測試行程 | 前三個馬上按掉,圖示 info / warning / error 都認對;第四個等 3 秒按「取消」;沒有留下視窗;log 全英文 |
+| 圖示辨識的根據 | 同上,四種圖示逐像素比對 | 只有 `imageres.dll` #81 / #84 / #98 / #99 各自對上一種;`LoadIcon(IDI_*)` 一個都對不上 |
+| 服務重開後的網頁 | — | **沒驗**:使用者的服務在他自己的終端機跑舊程式,要他重開 |
+| ACQUA 自己的視窗 | — | **沒驗**:沒有在 ACQUA 的「Delay < 0」(TaskDialog)上看到新行為。它的圖示讀不到 → 當成有問題(要的結果) |
+
 同一天另外對真機打過(唯讀):`/api/mos`、`/api/plans/<id>/mos`、`/api/plans/<id>/dut`(SQL)、
 `/api/health`、`/api/stream`(SSE)—— 都正常。換成新程式重開服務後,連線 / 換專案的上下文作廢
 (搬到 `backend_base._reset_context`)在 COM 上正常;開專案因為 ACQUA 還卡在上一筆量測而逾時

@@ -245,7 +245,7 @@ def eval_node(xml: str, variables: dict):
     if spec is None:
         return True, True, ""
     if spec["disabled"]:
-        return False, True, "節點本身被停用"
+        return False, True, "the node itself is disabled"
 
     results, sure = [], True
     for c in spec["conditions"]:
@@ -267,7 +267,7 @@ def eval_node(xml: str, variables: dict):
                           c["rel"], "rel" + c["rel"]),
                       c["val"] or "")
         for c in spec["conditions"])
-    why += "  ->  %s" % ("啟用" if enabled else "略過")
+    why += "  ->  %s" % ("runs" if enabled else "skipped")
     return enabled, sure, why
 
 
@@ -320,7 +320,7 @@ def run_check(tree_rows: list, row_ids, variables: dict, settable=()) -> dict:
             spec = parse(xml)
             if not spec or spec["disabled"]:
                 continue
-            where = "" if n is node else "上層「%s」:" % (n.get("Title") or "").strip()
+            where = "" if n is node else "parent '%s': " % (n.get("Title") or "").strip()
             missing = sorted({c["var"] for c in spec["conditions"]
                               if c["var"] and c["var"] not in variables})
             if missing:

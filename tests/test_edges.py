@@ -102,9 +102,9 @@ def _hold_reason(st, c, smd, limit=3.0):
 
 
 @pytest.mark.parametrize("crane,timeout,why", [
-    (SlowCrane(1.0), 0.1, "還沒完成"),
-    (SlowCrane(0.01, "error", "pi-05 offline"), 5, "MCC 回報失敗:pi-05 offline"),
-    (SlowCrane(0.01, "aborted", "manual stop"), 5, "中止了作業:manual stop"),
+    (SlowCrane(1.0), 0.1, "not finished"),
+    (SlowCrane(0.01, "error", "pi-05 offline"), 5, "the MCC reported an error: pi-05 offline"),
+    (SlowCrane(0.01, "aborted", "manual stop"), 5, "aborted the job: manual stop"),
 ])
 def test_a_failed_move_holds_the_sequence_with_the_reason(crane, timeout, why):
     st, c = _coord(crane, timeout)
@@ -127,7 +127,7 @@ def test_stop_while_the_rig_is_moving_does_not_send_the_item():
 def test_no_bridge_and_a_crashing_bridge_are_recorded_not_raised():
     st, c = _coord(None)
     c.begin({1: {"id": "A", "name": "A"}})
-    assert "沒有機構橋接" in _hold_reason(st, c, {"row_id": 1, "title": "t"})
+    assert "no MCC bridge" in _hold_reason(st, c, {"row_id": 1, "title": "t"})
 
     class Exploding(MockCrane):
         def busy(self):
@@ -135,7 +135,7 @@ def test_no_bridge_and_a_crashing_bridge_are_recorded_not_raised():
     st2, c2 = _coord(Exploding(seconds=0))
     c2.begin({1: {"id": "A", "name": "A"}})
     c2.before_item({"row_id": 1, "title": "t"})         # 不能丟出去
-    assert "擺位處理出錯" in st2.snapshot()["setup_not_applied"][0]["reason"]
+    assert "setup handling failed" in st2.snapshot()["setup_not_applied"][0]["reason"]
 
 
 def test_preflight_without_a_bridge_says_so():
@@ -159,11 +159,11 @@ def test_hardware_switch_that_raises_is_flagged_and_restoring_failure_is_logged(
     b.set_hardware_setting = boom
     b.begin_hardware({1: "Teams_chamber_v5"})
     b.apply_hardware({"row_id": 1})
-    assert "沒切到" in b.hardware_issue()
+    assert "not applied" in b.hardware_issue()
     b._hw_original = "something else"                    # 切回時也會出錯
     b.finish_hardware()
     texts = [e["text"] for e in b.state.events_since(0) if e["kind"] == "log"]
-    assert any("切不回" in t for t in texts) and b.hardware_issue() == ""
+    assert any("Could not restore" in t for t in texts) and b.hardware_issue() == ""
 
 
 def test_long_warning_lists_are_summarised():
@@ -172,7 +172,7 @@ def test_long_warning_lists_are_summarised():
                                    for i in range(25)])
     assert b.log_setup_warnings() == 25
     texts = [e["text"] for e in b.state.events_since(0) if e["kind"] == "log"]
-    assert any("另外還有 5 筆" in t for t in texts)
+    assert any("and 5 more" in t for t in texts)
 
 
 # ── 工作執行緒的旁路命令(量測中也要能用)──────────────────
@@ -196,7 +196,7 @@ def test_leftover_window_check_failure_is_not_silent():
             raise OSError("EnumWindows failed")
     w.backend = B()
     assert w.leftover_windows() == []
-    assert any("檢查 ACQUA 殘留視窗失敗" in e["text"] for e in w.state.events_since(0))
+    assert any("Could not check ACQUA for leftover windows" in e["text"] for e in w.state.events_since(0))
 
 
 # ── 性質測試(固定種子)──────────────────────────────

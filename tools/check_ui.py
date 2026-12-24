@@ -230,9 +230,9 @@ print("\n=== F. 切換專案不能靜靜開錯 ===")
 # SelectAsActive 是非同步的,SelectedProjectLoaded 在舊專案還開著時就是 True。
 check("等到 SelectedProject.Title 真的變成要求的那一個",
       "def arrived():" in com and "SelectedProject.Title).strip() == want" in com)
-check("切不過去會明說目前是哪一個", '目前仍是' in com)
+check("切不過去會明說目前是哪一個", "(still on '{got}')" in com)
 check("Standards 範本給人看得懂的說明", "cannot be modified" in com and "標準範本" in com)
-check("ProjectGroups 集合失效會重讀一次", "重讀 ProjectGroups 再試" in com)
+check("ProjectGroups 集合失效會重讀一次", "re-reading ProjectGroups" in com)
 check("標題比對去頭尾空白(實測有尾巴帶空格的群組)",
       "str(pg.Title).strip() != want_g" in com)
 
@@ -317,7 +317,7 @@ wz = read("acqua/wizard.py")
 # 測項身分:(路徑,名稱) 實測不唯一(ZoomRooms 有 11%),所以必須帶序號
 check("測項身分帶序號", chr(34) + "occ" + chr(34) + ": occ" in sq)
 check("還原用三層索引(序號 → 路徑名稱 → 名稱)",
-      "by_exact" in com and "路徑+名稱+序號" in com)
+      "by_exact" in com and "path+name+position" in com)
 check("存計畫時帶序號", "occ: s.occ" in idx_html)
 
 # 分類:型別 + 標題兩層。只靠標題清單一定會漏(實測漏了 3 種)
@@ -336,7 +336,7 @@ check("精靈變數靠關係運算子篩選",
       "_SETTABLE_RELS" in wz and "rset & _SETTABLE_RELS" in wz)
 
 # 沒有量測物件的專案跑不了,而且程式建不出來 —— 開專案當下就要講
-check("開專案時檢查有沒有量測物件", "底下沒有任何量測物件" in com)
+check("開專案時檢查有沒有量測物件", "has no measurement object" in com)
 
 # 序號會被專案樹的編輯打亂,而且打亂之後身分鍵仍然「對得上」——
 # 必須有獨立證據才察覺得到
@@ -344,15 +344,15 @@ check("存計畫時記下結構指紋", "tree_fingerprint" in read("acqua/testpl
       and "def fingerprint_of" in sq)
 check("還原時比對指紋", "expect_fingerprint" in com and "tree_changed" in com)
 check("同專案時 row_id 是權威且會反驗標題",
-      "same_ctx and it.get" in com and "專案樹被改過" in com)
-check("型別是獨立的一票", "型別對不上" in com)
+      "same_ctx and it.get" in com and "the project tree was edited" in com)
+check("型別是獨立的一票", "type mismatch" in com)
 check("對應有把握與否會回報", '"confident": sure' in com)
 check("樹變動時執行前會問人", "res.tree_changed" in pl_html)
 # 序號會位移,鄰居不會 —— 這是自動校正的依據
 check("每筆測項都有鄰居簽章", "def _neighbour_sig" in sq and '"sig"' in sq)
 check("簽章看 ±2 且含鄰居路徑(±1 或不含路徑會碰撞)",
       "_SIG_WINDOW = 2" in sq and 's.get("path") or ""' in sq)
-check("序號位移會自動校正回原本那一筆", "已自動校正" in com and "corrected" in com)
+check("序號位移會自動校正回原本那一筆", "Corrected %d item(s)" in com and "corrected" in com)
 check("簽章分不出來時退回序號,不丟掉整筆",
       "簽章是**額外**的證據" in com or "不能把整筆丟掉" in com)
 check("有自動校正的實機測試",
@@ -613,7 +613,7 @@ check("結果本身帶擺位標記", '"setup_warn": warn' in _state)
 check("runs/current.json 也帶", "setup_warn" in _runlog)
 check("摘要有疑慮筆數", '"setup_warn": sum(' in _state)
 check("跑完會再列一次清單", "def log_setup_warnings" in _base)
-check("結束訊息帶擺位未套用(共用流程)", "筆擺位未套用" in _base)
+check("結束訊息帶擺位未套用(共用流程)", "without their setup" in _base)
 check("CSV 匯出帶這一欄", '"setup_not_applied"' in app_py)
 check("報告旁邊附警告清單", "_write_setup_warning_note" in app_py)
 check("執行畫面看得到", 'id="r-setupwarn"' in _pl)

@@ -116,7 +116,7 @@ class EVariableState:
     MEASURED = 1
     USER_DEFINED = 2
 
-    _NAMES = {0: "未定義", 1: "量測產生", 2: "使用者設定"}
+    _NAMES = {0: "Undefined", 1: "Measured", 2: "User defined"}
 
     @classmethod
     def describe(cls, s):

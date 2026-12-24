@@ -238,6 +238,9 @@ def _constants(groups):
 
 USER_DEFINED = 2        # EVariableState.USER_DEFINED,避免循環 import 在這裡寫死值
 MEASURED = 1
+#: dut_writes 的「計畫沒指定、沿用 ACQUA 的值」那種提示裡都有這段字;
+#: 寫進 ACQUA 時這種提示用 warn 顯示(backend_base 靠它分辨)
+KEEPS_ACQUA = "keeps ACQUA's current value"
 
 
 def _truthy(v):
@@ -283,11 +286,11 @@ def dut_writes(values, groups, current):
     notes = []
     for f in frames:
         if f["type"] == "radio" and f["var"] not in values and f["title"] not in r["grayed"]:
-            notes.append("%s:計畫沒選 → 用精靈的預設 %r(跟第一次開精靈一樣)"
+            notes.append("%s: not chosen in the plan → the wizard's default %r (as on a first run)"
                          % (f["var"], f["default"]))
     for name, was, now, why in r["changed"]:
-        notes.append("%s:%s → %s(%s,官方精靈也會這樣)"
-                     % (name, was, "刪掉" if now is None else repr(now), why))
+        notes.append("%s: %s → %s (%s, the wizard does the same)"
+                     % (name, was, "deleted" if now is None else repr(now), why))
 
     known = {it["name"]: it for g in groups or [] if not g.get("exact")
              for it in g.get("items") or []}
@@ -305,10 +308,10 @@ def dut_writes(values, groups, current):
                 writes[name] = False             # 不存在 → ACQUA 會停下來問
             elif _truthy(c.get("value")):
                 writes[name] = False
-                notes.append("%s:計畫沒勾 → 改成 False(ACQUA 原本是 %r)"
+                notes.append("%s: not ticked in the plan → False (ACQUA had %r)"
                              % (name, c.get("value")))
         elif c is not None:
-            notes.append("%s:計畫沒指定,沿用 ACQUA 目前的值 %r" % (name, c.get("value")))
+            notes.append("%s: not set in the plan, %s %r" % (name, KEEPS_ACQUA, c.get("value")))
     return writes, deletes, notes
 
 

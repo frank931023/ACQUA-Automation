@@ -28,9 +28,10 @@
 | 結果 PASS 但數據明顯不對 | 麥克風供電跟接線對不上(ACQUA 照樣判 PASS) | 看結果的 hardware_warning;`tools\labcore.py` 查現況 |
 | 日誌出現「labCORE 連不上」 | 這段期間沒檢查供電 / USB | 確認 labCORE 連線;那段的結果沒經過硬體條件檢查 |
 | 結果全是 `Busy` | ACQUA 卡在前一筆 | 系統逾時後會自己停;到 ACQUA 處理後接續跑 |
-| 結果標「量測中 ACQUA 跳出要人處理的視窗」(CSV `window_warning`) | ACQUA 量到一半跳出要人決定的視窗(那一欄寫內容與最後怎麼收的;沒人回答 60 秒後會自動收) | 看那一欄;這筆不可信,修好原因重跑 |
+| 結果標「量測中 ACQUA 跳出要人處理的視窗」(CSV `window_warning`) | ACQUA 量到一半跳出要人決定的視窗(那一欄寫內容與最後怎麼收的;只有一顆按鈕的馬上按,其他 15 秒沒人回答自動收) | 看那一欄;這筆不可信,修好原因重跑 |
+| `window_warning` 是「No valid license to calculate POLQA!」,接著跳「Edit calibration variables / Enter measured values」 | 這台的授權沒有 POLQA(P.863)。算不出 MOS,後面用 MOS 的計算項就開視窗要人手動填值 | 不是接線問題。要嘛換有 POLQA 授權的 dongle,要嘛計畫裡不要勾 POLQA / MOS 的測項 |
 | 監看器說「已按下」但視窗還在 | 不會再發生:按完會確認視窗消失,沒消失改送 WM_COMMAND,再不行就當作沒按到、重新問 | 日誌出現「按不到」就到 ACQUA 手動處理 |
-| `window_warning` 是「Delay < 0, can't compensate delay.」 | 前面量延遲的那筆量到垃圾值(常見:沒接 USB 音訊裝置、麥克風通道沒供電 —— 那筆會標「硬體條件不對」) | 先修現場(接 USB 裝置、供電),重跑延遲那筆再重跑這筆 |
+| `window_warning` 是「Delay < 0, can't compensate delay.」(一批跳很多次) | 量到的延遲比設備延遲(「Saved Delays」裡的 `D_SND_USB = 40 ms` 這類)還小,扣掉就變負的。最常見:**沒接 USB 音訊裝置(DUT)**,錄到的是靜音,延遲是垃圾值;麥克風通道沒供電也會。每一筆要補償延遲的 send 測項都會跳一次(會標「硬體條件不對」) | 先修現場(接 USB 裝置、供電),重跑延遲那筆再重跑這筆 |
 | ACQUA 跳「Cannot initialize python modules while measuring or playback」 | ACQUA 還卡在上一筆量測(通常有別的對話框在等人),這時要它開專案 / 跑腳本就會這樣 | 到 ACQUA 先處理在等的對話框,等量測結束再操作 |
 | 結果是 `NoResult` | ACQUA 沒回結果、資料庫也沒有新的一筆(Info 說明文件常這樣) | Info 是正常的;量測測項就是沒量到 |
 
